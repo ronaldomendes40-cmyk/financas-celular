@@ -136,7 +136,99 @@ export const LeitorItauContaCorrente = {
   },
 };
 
-export const LEITORES = [LeitorItauContaCorrente];
+/**
+ * Fatura do cartão de crédito Itaú (layout "Lançamentos: compras e saques").
+ * - Cabeçalho da tabela: DATA | ESTABELECIMENTO | VALOR EM R$ (pode haver duas tabelas lado a lado).
+ * - Data sem ano (DD/MM): o ano vem do vencimento; mês depois do vencimento = ano anterior.
+ * - Valor positivo = gasto; com "-" = crédito/estorno.
+ * - 2ª linha de cada compra (ramo/cidade) é ignorada; o quadro de limites ao lado também.
+ * - "Compras parceladas - próximas faturas" é ignorado (ainda não foi cobrado).
+ * - Confere a soma com "Lançamentos no cartão (final NNNN) TOTAL" e avisa se não bater.
+ */
+const DD_MM = /^(\d{2})\/(\d{2})$/;
+const reais = (c) => (c / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const VALOR_CARTAO = /^-?\d{1,3}(?:\.\d{3})*,\d{2}$/;
+
+export const LeitorItauCartao = {
+  nome: 'Itaú - fatura do cartão',
+
+  reconhece(paginas) {
+    const t = paginas.slice(0, 3).map((p) => p.texto).join(' ').replace(/\s+/g, ' ');
+    return /DATA ESTABELECIMENTO VALOR EM R\$/.test(t) && /fatura/i.test(t);
+  },
+
+  vencimento(paginas) {
+    const t = paginas.map((p) => p.texto).join(' ').replace(/\s+/g, ' ');
+    const m = t.match(/Vencimento:? ?(\d{2})\/(\d{2})\/(\d{4})/) || t.match(/(?:Postagem|Emiss[ãa]o):? ?(\d{2})\/(\d{2})\/(\d{4})/);
+    if (!m) throw new ErroImportacao('Não encontrei a data de vencimento da fatura.');
+    return { mes: +m[2], ano: +m[3] };
+  },
+
+  ler(paginas) {
+    const venc = this.vencimento(paginas);
+    const transacoes = [];
+    let ignorados = 0, falhas = 0;
+    const avisos = [];
+    for (const pagina of paginas) {
+      const linhas = agruparLinhas(pagina.palavras);
+      let colunas = []; // {data, estab, fim, futuro, soma}
+      linhas.forEach((linha, i) => {
+        // cabeçalhos da tabela (um ou dois na mesma linha)
+        const cabs = [];
+        linha.forEach((w, k) => {
+          if (w.text === 'DATA' && linha[k + 1] && linha[k + 1].text === 'ESTABELECIMENTO') {
+            const rs = linha.slice(k).find((x, j, arr) => x.text === 'R$' && arr[j - 1] && arr[j - 1].text === 'EM');
+            if (rs) cabs.push({ data: w.x0, estab: linha[k + 1].x0, fim: rs.x1 });
+          }
+        });
+        if (cabs.length) {
+          colunas = cabs.map((c) => {
+            const acima = linhas.slice(Math.max(0, i - 3), i).flat()
+              .filter((w) => w.x0 >= c.data - 5 && w.x0 < c.fim).map((w) => w.text).join(' ');
+            return { ...c, futuro: /pr[óo]ximas faturas/i.test(acima), soma: 0 };
+          });
+          return;
+        }
+        for (const col of colunas) {
+          const ws = linha.filter((w) => w.x0 >= col.data - 5 && w.x1 <= col.fim + 8);
+          if (!ws.length) continue;
+          const txt = ws.map((w) => w.text).join(' ');
+          const total = txt.match(/^Lançamentos no cartão .*?(-?\s?[\d.]+,\d{2})$/);
+          if (total) {
+            const esperado = parseValor(total[1].replace(/\s/g, ''));
+            if (!col.futuro && esperado !== col.soma) {
+              avisos.push(`ATENÇÃO: a soma lida (R$ ${reais(col.soma)}) não confere com o total impresso na fatura (R$ ${reais(esperado)}). Confira os lançamentos.`);
+            }
+            col.soma = 0;
+            continue;
+          }
+          const d = ws[0].text.match(DD_MM);
+          if (!d || Math.abs(ws[0].x0 - col.data) > 6) continue; // 2ª linha (ramo/cidade) ou texto solto
+          const vi = ws.findLastIndex((w) => VALOR_CARTAO.test(w.text) && Math.abs(w.x1 - col.fim) <= 12);
+          if (vi < 1) { falhas++; continue; }
+          if (col.futuro) { ignorados++; continue; }
+          const menosSolto = ws[vi - 1].text === '-';
+          const negativo = menosSolto || ws[vi].text.startsWith('-');
+          const centavos = parseValor(ws[vi].text.replace('-', ''));
+          const desc = ws.slice(1, menosSolto ? vi - 1 : vi).map((w) => w.text).join(' ');
+          const ano = +d[2] > venc.mes ? venc.ano - 1 : venc.ano;
+          let data;
+          try { data = parseData(`${d[1]}/${d[2]}/${ano}`); } catch { falhas++; continue; }
+          // fatura: positivo é gasto (saída); "-" é crédito
+          const valor = negativo ? centavos : -centavos;
+          col.soma += negativo ? -centavos : centavos;
+          transacoes.push({ data, valor, descricao: desc, tipoTransacao: null, fitid: null });
+        }
+      });
+    }
+    if (ignorados) avisos.unshift(`${ignorados} compra(s) parcelada(s) de próximas faturas ignorada(s).`);
+    if (falhas) avisos.push(`ATENÇÃO: ${falhas} linha(s) do PDF não puderam ser lidas. Confira a fatura.`);
+    if (!transacoes.length && !ignorados) throw new ErroImportacao('Não encontrei lançamentos nesta fatura.');
+    return { transacoes, formato: 'pdf', tipoConta: 'cartao', ignorados: ignorados + falhas, avisos };
+  },
+};
+
+export const LEITORES = [LeitorItauContaCorrente, LeitorItauCartao];
 
 /** getDocument: função do pdf.js (injetada para funcionar no navegador e nos testes em Node). */
 export async function lerPdf(bytes, getDocument) {
@@ -159,7 +251,7 @@ export async function lerPdf(bytes, getDocument) {
       throw new ErroImportacao('PDF sem texto (provavelmente escaneado). Use o PDF baixado do app/site do banco.');
     }
     const leitor = LEITORES.find((l) => l.reconhece(paginas));
-    if (!leitor) throw new ErroImportacao('Layout de PDF não reconhecido. Por enquanto: extrato de conta corrente Itaú.');
+    if (!leitor) throw new ErroImportacao('Layout de PDF não reconhecido. Por enquanto: extrato de conta corrente Itaú e fatura do cartão Itaú.');
     return leitor.ler(paginas);
   } finally {
     await tarefa.destroy();
