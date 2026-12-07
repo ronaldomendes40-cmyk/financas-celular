@@ -45,6 +45,17 @@ async function chaves(resultado, contaId) {
   return out;
 }
 
+/** OFX e PDF dizem se são de conta ou de cartão: importar no lugar errado misturaria os dados. */
+export function conferirTipo(tipoArquivo, conta) {
+  if (!tipoArquivo || tipoArquivo === conta.tipo) return;
+  const oque = tipoArquivo === 'cartao' ? 'uma fatura de cartão de crédito' : 'um extrato de conta corrente';
+  const onde = tipoArquivo === 'cartao' ? 'um cartão' : 'uma conta';
+  throw new ErroImportacao(
+    `Este arquivo é ${oque}, mas você escolheu '${conta.apelido}'. Escolha ${onde} na lista (ou cadastre em "+ Nova conta ou cartão"). Nada foi importado.`,
+    { tipo_arquivo: tipoArquivo },
+  );
+}
+
 export async function importar(db, bytes, nomeArquivo, contaId, mapeamento, getDocument) {
   const conta = obter(db, 'contas', contaId);
   if (!conta) throw new ErroImportacao('Escolha a conta/cartão deste extrato.');
@@ -53,6 +64,7 @@ export async function importar(db, bytes, nomeArquivo, contaId, mapeamento, getD
   if (formato === 'ofx') resultado = lerOfx(bytes);
   else if (formato === 'pdf') resultado = await lerPdf(bytes, getDocument);
   else resultado = lerCsv(bytes, mapeamento || conta.csv_mapeamento || null, conta.tipo);
+  conferirTipo(resultado.tipoConta, conta);
   if (formato === 'csv' && mapeamento) conta.csv_mapeamento = mapeamento;
 
   const ks = await chaves(resultado, conta.id);
@@ -79,9 +91,6 @@ export async function importar(db, bytes, nomeArquivo, contaId, mapeamento, getD
   imp.novos = novos;
   imp.existentes = imp.lidos - novos;
   const avisos = [...resultado.avisos];
-  if (resultado.tipoConta && resultado.tipoConta !== conta.tipo) {
-    avisos.push(`O arquivo parece ser de ${resultado.tipoConta === 'cartao' ? 'cartão' : 'conta'}, mas foi importado em '${conta.apelido}'.`);
-  }
   return {
     importacao_id: imp.id, formato, conta: conta.apelido, lidos: imp.lidos, existentes: imp.existentes,
     novos, classificados_por_regra: porRegra, pendentes, ignorados: resultado.ignorados, avisos,

@@ -226,6 +226,14 @@ export function criarServidor(cofre, { getDocument } = {}) {
     const gd = getDocument ? await getDocument() : null;
     return importar(db, form.bytes, form.nome, Number(form.conta_id), mapa, gd);
   });
+  // Desfazer uma importação: apaga os lançamentos que ela criou (os já existentes não foram tocados por ela).
+  rota('DELETE', '/api/importacoes/:id', ({ db, p }) => {
+    const imp = pegar(db, 'importacoes', p.id);
+    const ids = new Set(db.lancamentos.filter((l) => l.importacao_id === imp.id).map((l) => l.id));
+    db.lancamentos = db.lancamentos.filter((l) => !ids.has(l.id));
+    remover(db, 'importacoes', imp.id);
+    return { removidos: ids.size };
+  });
   rota('GET', '/api/importacoes', ({ db }) => db.importacoes.slice(-50).reverse().map((i) => ({
     id: i.id, criado_em: i.criado_em, formato: i.formato, conta: (obter(db, 'contas', i.conta_id) || {}).apelido,
     lidos: i.lidos, existentes: i.existentes, novos: i.novos,
