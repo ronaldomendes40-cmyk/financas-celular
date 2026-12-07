@@ -144,7 +144,8 @@ export const LeitorItauContaCorrente = {
  * - Valor positivo = gasto; com "-" = crédito/estorno.
  * - 2ª linha de cada compra (ramo/cidade) é ignorada; o quadro de limites ao lado também.
  * - "Compras parceladas - próximas faturas" é ignorado (ainda não foi cobrado).
- * - Confere a soma com "Lançamentos no cartão (final NNNN) TOTAL" e avisa se não bater.
+ * - Confere a soma com "Lançamentos atuais" do resumo e avisa se não bater.
+ * - PDF "picado" (espaços no meio das palavras, ex. "VA LOR EM R$"): lê por células e tira os espaços.
  */
 const DD_MM = /^(\d{2})\/(\d{2})$/;
 const reais = (c) => (c / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -167,19 +168,55 @@ export function dataDaParcela(dataIso, descricao) {
   return `${a}-${String(me).padStart(2, '0')}-${String(di).padStart(2, '0')}`;
 }
 
+const semEspaco = (t) => t.replace(/\s+/g, '');
+
+/**
+ * Células da página: o pdf.js entrega cada célula da tabela como um item de texto (separadas por itens
+ * em branco). Itens colados (distância < 1,5) são unidos.
+ */
+export function celulasDaPagina(itens, alturaPagina) {
+  const cel = [];
+  for (const it of itens) {
+    const t = (it.str || '').replace(/\s+/g, ' ').trim();
+    if (!t) continue;
+    const c = { text: t, x0: it.transform[4], x1: it.transform[4] + (it.width || 0), top: alturaPagina - it.transform[5] };
+    const ult = cel[cel.length - 1];
+    if (ult && Math.abs(ult.top - c.top) <= 1 && c.x0 - ult.x1 >= -0.5 && c.x0 - ult.x1 < 1.5) {
+      ult.text += c.text;
+      ult.x1 = c.x1;
+    } else cel.push(c);
+  }
+  return cel;
+}
+
 export const LeitorItauCartao = {
   nome: 'Itaú - fatura do cartão',
 
   reconhece(paginas) {
-    const t = paginas.slice(0, 3).map((p) => p.texto).join(' ').replace(/\s+/g, ' ');
-    return /DATA ESTABELECIMENTO VALOR EM R\$/.test(t) && /fatura/i.test(t);
+    const t = semEspaco(paginas.slice(0, 3).map((p) => p.texto).join(' ')).toUpperCase();
+    return /DATAESTABELECIMENTOVALOREMR\$/.test(t) && /FATURA/.test(t);
   },
 
   vencimento(paginas) {
-    const t = paginas.map((p) => p.texto).join(' ').replace(/\s+/g, ' ');
-    const m = t.match(/Vencimento:? ?(\d{2})\/(\d{2})\/(\d{4})/) || t.match(/(?:Postagem|Emiss[ãa]o):? ?(\d{2})\/(\d{2})\/(\d{4})/);
+    const t = semEspaco(paginas.map((p) => p.texto).join(' '));
+    const m = t.match(/Vencimento:?(\d{2})\/(\d{2})\/(\d{4})/i) || t.match(/(?:Postagem|Emiss[ãa]o):?(\d{2})\/(\d{2})\/(\d{4})/i);
     if (!m) throw new ErroImportacao('Não encontrei a data de vencimento da fatura.');
     return { mes: +m[2], ano: +m[3] };
+  },
+
+  /** Cabeçalhos DATA ... VALOR EM R$ de uma linha (sem ESTABELECIMENTO = tabela de pagamentos: ignorada). */
+  cabecalhos(linha) {
+    const out = [];
+    linha.forEach((c, k) => {
+      if (semEspaco(c.text).toUpperCase() !== 'DATA') return;
+      const resto = linha.slice(k + 1);
+      const fimK = resto.findIndex((x) => semEspaco(x.text).toUpperCase() === 'VALOREMR$');
+      if (fimK < 0) return;
+      const fimC = resto[fimK];
+      const est = resto.slice(0, fimK).find((x) => semEspaco(x.text).toUpperCase() === 'ESTABELECIMENTO');
+      out.push({ data: c.x0, fim: fimC.x1, pagamentos: !est, picado: fimC.text !== 'VALOR EM R$' || c.text !== 'DATA' });
+    });
+    return out;
   },
 
   ler(paginas) {
@@ -188,61 +225,57 @@ export const LeitorItauCartao = {
     let ignorados = 0, falhas = 0;
     const avisos = [];
     for (const pagina of paginas) {
-      const linhas = agruparLinhas(pagina.palavras);
-      let colunas = []; // {data, estab, fim, futuro, soma}
+      const linhas = agruparLinhas(pagina.celulas || pagina.palavras);
+      let colunas = []; // {data, fim, pagamentos, futuro, picado}
       linhas.forEach((linha, i) => {
-        // cabeçalhos da tabela (um ou dois na mesma linha)
-        const cabs = [];
-        linha.forEach((w, k) => {
-          if (w.text === 'DATA' && linha[k + 1] && linha[k + 1].text === 'ESTABELECIMENTO') {
-            const rs = linha.slice(k).find((x, j, arr) => x.text === 'R$' && arr[j - 1] && arr[j - 1].text === 'EM');
-            if (rs) cabs.push({ data: w.x0, estab: linha[k + 1].x0, fim: rs.x1 });
-          }
-        });
+        const cabs = this.cabecalhos(linha);
         if (cabs.length) {
-          colunas = cabs.map((c) => {
-            const acima = linhas.slice(Math.max(0, i - 3), i).flat()
-              .filter((w) => w.x0 >= c.data - 5 && w.x0 < c.fim).map((w) => w.text).join(' ');
-            return { ...c, futuro: /pr[óo]ximas faturas/i.test(acima), soma: 0 };
-          });
+          for (const c of cabs) {
+            const acima = semEspaco(linhas.slice(Math.max(0, i - 3), i).flat()
+              .filter((w) => w.x0 >= c.data - 5 && w.x0 < c.fim).map((w) => w.text).join('')).toLowerCase();
+            // nova tabela substitui a que ocupava a mesma faixa horizontal
+            colunas = colunas.filter((o) => o.fim < c.data - 5 || o.data > c.fim + 8);
+            colunas.push({ ...c, futuro: /pr[óo]ximasfaturas/.test(acima) });
+          }
           return;
         }
         for (const col of colunas) {
           const ws = linha.filter((w) => w.x0 >= col.data - 5 && w.x1 <= col.fim + 8);
-          if (!ws.length) continue;
-          const txt = ws.map((w) => w.text).join(' ');
-          const total = txt.match(/^Lançamentos no cartão .*?(-?\s?[\d.]+,\d{2})$/);
-          if (total) {
-            const esperado = parseValor(total[1].replace(/\s/g, ''));
-            if (!col.futuro && esperado !== col.soma) {
-              avisos.push(`ATENÇÃO: a soma lida (R$ ${reais(col.soma)}) não confere com o total impresso na fatura (R$ ${reais(esperado)}). Confira os lançamentos.`);
-            }
-            col.soma = 0;
-            continue;
-          }
-          const d = ws[0].text.match(DD_MM);
+          if (!ws.length || col.pagamentos) continue;
+          const d = semEspaco(ws[0].text).match(DD_MM);
           if (!d || Math.abs(ws[0].x0 - col.data) > 6) continue; // 2ª linha (ramo/cidade) ou texto solto
-          const vi = ws.findLastIndex((w) => VALOR_CARTAO.test(w.text) && Math.abs(w.x1 - col.fim) <= 12);
+          const vi = ws.findLastIndex((w) => VALOR_CARTAO.test(semEspaco(w.text)) && Math.abs(w.x1 - col.fim) <= 12);
           if (vi < 1) { falhas++; continue; }
           if (col.futuro) { ignorados++; continue; }
-          const menosSolto = ws[vi - 1].text === '-';
-          const negativo = menosSolto || ws[vi].text.startsWith('-');
-          const centavos = parseValor(ws[vi].text.replace('-', ''));
-          const desc = ws.slice(1, menosSolto ? vi - 1 : vi).map((w) => w.text).join(' ');
+          const menosSolto = semEspaco(ws[vi - 1].text) === '-';
+          const v = semEspaco(ws[vi].text);
+          const negativo = menosSolto || v.startsWith('-');
+          const centavos = parseValor(v.replace('-', ''));
+          const partes = ws.slice(1, menosSolto ? vi - 1 : vi).map((w) => w.text);
+          // PDF "picado" (espaços no meio das palavras): sem espaços fica legível e igual todo mês
+          let desc = col.picado ? semEspaco(partes.join('')) : partes.join(' ');
+          if (col.picado) desc = desc.replace(/(\d{2}\/\d{2})$/, ' $1'); // mantém "LOJA 07/10" (parcela)
           const ano = +d[2] > venc.mes ? venc.ano - 1 : venc.ano;
           let data;
           try { data = parseData(`${d[1]}/${d[2]}/${ano}`); } catch { falhas++; continue; }
           data = dataDaParcela(data, desc);
           // fatura: positivo é gasto (saída); "-" é crédito
-          const valor = negativo ? centavos : -centavos;
-          col.soma += negativo ? -centavos : centavos;
-          transacoes.push({ data, valor, descricao: desc, tipoTransacao: null, fitid: null });
+          transacoes.push({ data, valor: negativo ? centavos : -centavos, descricao: desc, tipoTransacao: null, fitid: null });
         }
       });
     }
     if (ignorados) avisos.unshift(`${ignorados} compra(s) parcelada(s) de próximas faturas ignorada(s).`);
     if (falhas) avisos.push(`ATENÇÃO: ${falhas} linha(s) do PDF não puderam ser lidas. Confira a fatura.`);
     if (!transacoes.length && !ignorados) throw new ErroImportacao('Não encontrei lançamentos nesta fatura.');
+    // Conferência: soma de tudo que foi lido = "Lançamentos atuais" do resumo (todos os cartões da fatura)
+    const atuais = semEspaco(paginas.map((p) => p.texto).join(' ')).match(/Lançamentosatuais(-?[\d.]+,\d{2})/i);
+    if (atuais) {
+      const esperado = parseValor(atuais[1]);
+      const lido = -transacoes.reduce((a, t) => a + t.valor, 0);
+      if (lido !== esperado) {
+        avisos.push(`ATENÇÃO: a soma lida (R$ ${reais(lido)}) não confere com o total de lançamentos da fatura (R$ ${reais(esperado)}). Confira os lançamentos.`);
+      }
+    }
     return { transacoes, formato: 'pdf', tipoConta: 'cartao', ignorados: ignorados + falhas, avisos };
   },
 };
@@ -264,7 +297,10 @@ export async function lerPdf(bytes, getDocument) {
       const p = await doc.getPage(n);
       const altura = p.getViewport({ scale: 1 }).height;
       const tc = await p.getTextContent();
-      paginas.push({ palavras: palavrasDaPagina(tc.items, altura), texto: tc.items.map((i) => i.str).join(' ') });
+      paginas.push({
+        palavras: palavrasDaPagina(tc.items, altura), celulas: celulasDaPagina(tc.items, altura),
+        texto: tc.items.map((i) => i.str).join(' '),
+      });
     }
     if (!paginas.slice(0, 2).some((p) => p.texto.trim())) {
       throw new ErroImportacao('PDF sem texto (provavelmente escaneado). Use o PDF baixado do app/site do banco.');
