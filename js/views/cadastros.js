@@ -3,6 +3,9 @@ import { api, cadastros } from '../api.js';
 import { bloquear } from '../app.js';
 import { abrirSheet, confirmar, h, pedir, toast } from '../ui.js';
 
+// Mostrada em Cadastros > Segurança: ajuda a saber se o celular já pegou a atualização.
+const VERSAO_APP = '2026.12.07';
+
 export async function viewCadastros(main) {
   const dados = await cadastros(true);
   const recarregar = () => { main.replaceChildren(); viewCadastros(main); };
@@ -152,7 +155,8 @@ function secaoSeguranca() {
           } catch (e) { toast(e.message); }
         },
       }, 'Alterar PIN'),
-      h('button', { class: 'btn cresce', type: 'button', onclick: () => bloquear() }, 'Bloquear agora')));
+      h('button', { class: 'btn cresce', type: 'button', onclick: () => bloquear() }, 'Bloquear agora')),
+    h('p', { class: 'sec pequeno' }, `Versão do app: ${VERSAO_APP}`));
 }
 
 // ---- Backup: os dados só existem neste celular, então a cópia é essencial ----------------

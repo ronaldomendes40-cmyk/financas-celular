@@ -140,6 +140,7 @@ export const LeitorItauContaCorrente = {
  * Fatura do cartão de crédito Itaú (layout "Lançamentos: compras e saques").
  * - Cabeçalho da tabela: DATA | ESTABELECIMENTO | VALOR EM R$ (pode haver duas tabelas lado a lado).
  * - Data sem ano (DD/MM): o ano vem do vencimento; mês depois do vencimento = ano anterior.
+ * - Parcela k/n: data da compra + (k-1) meses (dataDaParcela).
  * - Valor positivo = gasto; com "-" = crédito/estorno.
  * - 2ª linha de cada compra (ramo/cidade) é ignorada; o quadro de limites ao lado também.
  * - "Compras parceladas - próximas faturas" é ignorado (ainda não foi cobrado).
@@ -148,6 +149,23 @@ export const LeitorItauContaCorrente = {
 const DD_MM = /^(\d{2})\/(\d{2})$/;
 const reais = (c) => (c / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const VALOR_CARTAO = /^-?\d{1,3}(?:\.\d{3})*,\d{2}$/;
+
+/**
+ * Compra parcelada: a fatura mostra a data da COMPRA ("22/09 LOJA 03/04"). Para a parcela cair no mês
+ * em que é cobrada, a parcela k fica k-1 meses depois da compra (dia limitado ao fim do mês).
+ */
+export function dataDaParcela(dataIso, descricao) {
+  const m = /(?:^|\s)(\d{2})\/(\d{2})$/.exec(descricao.trim());
+  if (!m) return dataIso;
+  const [k, n] = [+m[1], +m[2]];
+  if (k < 2 || n < 2 || k > n) return dataIso;
+  let [a, me, di] = dataIso.split('-').map(Number);
+  me += k - 1;
+  a += Math.floor((me - 1) / 12);
+  me = ((me - 1) % 12) + 1;
+  di = Math.min(di, new Date(Date.UTC(a, me, 0)).getUTCDate());
+  return `${a}-${String(me).padStart(2, '0')}-${String(di).padStart(2, '0')}`;
+}
 
 export const LeitorItauCartao = {
   nome: 'Itaú - fatura do cartão',
@@ -214,6 +232,7 @@ export const LeitorItauCartao = {
           const ano = +d[2] > venc.mes ? venc.ano - 1 : venc.ano;
           let data;
           try { data = parseData(`${d[1]}/${d[2]}/${ano}`); } catch { falhas++; continue; }
+          data = dataDaParcela(data, desc);
           // fatura: positivo é gasto (saída); "-" é crédito
           const valor = negativo ? centavos : -centavos;
           col.soma += negativo ? -centavos : centavos;

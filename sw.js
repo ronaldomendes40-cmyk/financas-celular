@@ -1,7 +1,7 @@
 // Service worker: guarda o app inteiro (HTML/CSS/JS/ícones/leitor de PDF) para funcionar sem internet.
 // Os dados financeiros NÃO passam por aqui: ficam criptografados no IndexedDB do aparelho.
 // Ao adicionar/remover um arquivo, atualizar CASCA e subir VERSAO (um teste confere a lista).
-const VERSAO = 'financas-web-v3';
+const VERSAO = 'financas-web-v4';
 const CASCA = [
   'css/app.css',
   'icons/icon-192.png',
@@ -52,7 +52,8 @@ self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
   // Rede primeiro (pega atualizações); sem internet, usa a cópia guardada.
   e.respondWith(
-    fetch(e.request)
+    // no-cache: sempre confere com o site se há versão nova (sem isso o navegador reaproveita cópias antigas)
+    fetch(e.request, { cache: 'no-cache' })
       .then((resp) => {
         if (resp.ok) { const copia = resp.clone(); caches.open(VERSAO).then((c) => c.put(e.request, copia)); }
         return resp;
