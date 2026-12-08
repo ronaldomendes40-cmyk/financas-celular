@@ -48,6 +48,25 @@ function transferenciasRecebidas(db, mes) {
   }).reduce((a, l) => a + l.valor_centavos, 0);
 }
 
+/** Entrou x saiu nos 6 meses até `mes` (mesmas regras: sem transferências). */
+function historico(db, mes) {
+  const [, ano, m] = intervaloMes(mes);
+  const meses = [];
+  for (let i = 5; i >= 0; i--) {
+    const d = new Date(Date.UTC(ano, m - 1 - i, 1));
+    meses.push(d.toISOString().slice(0, 7));
+  }
+  const tot = Object.fromEntries(meses.map((x) => [x, { mes: x, entradas: 0, saidas: 0 }]));
+  for (const l of db.lancamentos) {
+    const t = tot[l.data.slice(0, 7)];
+    if (!t) continue;
+    const c = obter(db, 'categorias', l.categoria_id);
+    if (c && c.ignorar_dashboard) continue;
+    t[l.tipo === 'entrada' ? 'entradas' : 'saidas'] += l.valor_centavos;
+  }
+  return meses.map((x) => tot[x]);
+}
+
 export function resumo(db, mes) {
   const [, ano, m] = intervaloMes(mes);
   const lanc = doMes(db, mes);
@@ -66,6 +85,7 @@ export function resumo(db, mes) {
     por_pessoa: agrupa(saidas, (l) => pessoaDe(db, l)),
     por_categoria: agrupa(saidas, (l) => raiz(db, l)),
     por_categoria_entrada: porEntrada,
+    historico: historico(db, mes),
     transferencias_entrada: transferenciasRecebidas(db, mes),
     por_dia: porDia.map((total, i) => ({ dia: i + 1, total })),
   };

@@ -104,3 +104,79 @@ function niceMax(v) {
   for (const m of [1, 2, 2.5, 5, 10]) if (m * pot >= reais) return m * pot * 100;
   return v;
 }
+
+/**
+ * Ranking em barras horizontais (mais fácil de comparar que fatias): uma linha por item, com nome,
+ * valor, % e a barra. Uma cor só (é uma série); "Sem ..." e "Outros" em cinza. Cada linha é um botão.
+ */
+export function barrasRanking(itens, { aoClicar, vazio = 'Nada neste mês.', max = 8 } = {}) {
+  const total = itens.reduce((a, b) => a + b.total, 0);
+  if (!total) return h('p', { class: 'vazio' }, vazio);
+  let linhas = itens.slice();
+  if (linhas.length > max + 1) {
+    const resto = linhas.slice(max);
+    linhas = linhas.slice(0, max);
+    linhas.push({ id: null, nome: `Outros (${resto.length})`, total: resto.reduce((a, b) => a + b.total, 0), outros: resto });
+  }
+  const maior = Math.max(...linhas.map((l) => l.total));
+  return h('ul', { class: 'ranking' }, linhas.map((l) => {
+    const barra = h('span', { class: 'ranking-barra', 'aria-hidden': 'true' });
+    barra.style.width = `${Math.max((l.total / maior) * 100, 1.5)}%`;
+    barra.style.background = l.id ? 'var(--series-1)' : NEUTRO;
+    return h('li', {}, h('button', { type: 'button', onclick: () => aoClicar && aoClicar(l) },
+      h('span', { class: 'linha entre' },
+        h('span', { class: 'cresce ranking-nome' }, l.nome),
+        h('span', { class: 'num' }, moeda(l.total)),
+        h('span', { class: 'pct num' }, `${Math.round((l.total / total) * 100)}%`)),
+      h('span', { class: 'ranking-trilho' }, barra)));
+  }));
+}
+
+const MES_CURTO = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+const SERIE_ENTROU = 'var(--series-1)', SERIE_SAIU = 'var(--series-2)';
+
+/**
+ * historico: [{mes, entradas, saidas}] -> colunas lado a lado por mês (Entrou x Saiu), com legenda
+ * e o resultado (sobrou/faltou) embaixo de cada mês. Toque num mês chama aoClicar(mes).
+ */
+export function colunasMeses(historico, { aoClicar, selecionado } = {}) {
+  const max = Math.max(...historico.flatMap((m) => [m.entradas, m.saidas]), 0);
+  if (!max) return h('p', { class: 'vazio' }, 'Ainda não há lançamentos nesses meses.');
+  const W = 340, H = 196, ESQ = 54, BASE = 140, TOPO = 8;
+  const escala = niceMax(max);
+  const y = (v) => BASE - (v / escala) * (BASE - TOPO);
+  const passo = (W - ESQ) / historico.length;
+  const larg = Math.min(16, (passo - 12) / 2);
+  const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, class: 'barras', role: 'img', 'aria-label': 'Entrou e saiu por mês' });
+  for (const frac of [0, 0.5, 1]) {
+    svg.append(
+      s('line', { class: 'grade', x1: ESQ, x2: W, y1: y(escala * frac), y2: y(escala * frac) }),
+      s('text', { x: ESQ - 6, y: y(escala * frac) + 3, 'text-anchor': 'end' }, moedaCurta(escala * frac)));
+  }
+  const coluna = (x, v, cor) => {
+    if (!v) return null;
+    const alt = Math.max(BASE - y(v), 2);
+    const r = Math.min(4, larg / 2, alt);
+    return s('path', { d: `M${x},${BASE} V${BASE - alt + r} Q${x},${BASE - alt} ${x + r},${BASE - alt} H${x + larg - r} Q${x + larg},${BASE - alt} ${x + larg},${BASE - alt + r} V${BASE} Z`, fill: cor });
+  };
+  historico.forEach((m, i) => {
+    const cx = ESQ + i * passo + passo / 2;
+    const res = m.entradas - m.saidas;
+    const rotulo = `${MES_CURTO[+m.mes.slice(5, 7) - 1]}: entrou ${moeda(m.entradas)}, saiu ${moeda(m.saidas)}, ${res >= 0 ? 'sobrou' : 'faltou'} ${moeda(Math.abs(res))}`;
+    if (m.mes === selecionado) svg.append(s('rect', { class: 'mes-sel', x: cx - passo / 2 + 2, y: TOPO - 4, width: passo - 4, height: H - TOPO, rx: 8 }));
+    for (const el of [coluna(cx - larg - 1, m.entradas, SERIE_ENTROU), coluna(cx + 1, m.saidas, SERIE_SAIU)]) if (el) svg.append(el);
+    svg.append(
+      s('text', { x: cx, y: BASE + 15, 'text-anchor': 'middle', class: m.mes === selecionado ? 'forte' : '' }, MES_CURTO[+m.mes.slice(5, 7) - 1]),
+      s('text', { x: cx, y: BASE + 31, 'text-anchor': 'middle', class: res >= 0 ? 'res-pos' : 'res-neg' },
+        m.entradas || m.saidas ? `${res >= 0 ? '+' : '−'}${moedaCurta(Math.abs(res)).replace('R$ ', '')}` : ''),
+      s('rect', {
+        class: 'alvo', x: cx - passo / 2, y: TOPO, width: passo, height: H - TOPO, tabindex: 0, role: 'button', 'aria-label': rotulo,
+        onclick: () => aoClicar && aoClicar(m.mes), onkeydown: (e) => { if (e.key === 'Enter' && aoClicar) aoClicar(m.mes); },
+      }, s('title', {}, rotulo)));
+  });
+  const item = (cor, nome) => { const c = h('span', { class: 'cor', 'aria-hidden': 'true' }); c.style.background = cor; return h('span', { class: 'linha' }, c, nome); };
+  return h('div', {},
+    h('div', { class: 'legenda-linha sec pequeno' }, item(SERIE_ENTROU, 'Entrou'), item(SERIE_SAIU, 'Saiu'),
+      h('span', {}, 'embaixo: sobrou (+) ou faltou (−)')),
+    svg);
+}

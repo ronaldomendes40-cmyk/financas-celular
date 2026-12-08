@@ -1,7 +1,7 @@
 // Leitores de extrato em PDF (com texto; PDF escaneado não é suportado).
 // Cada layout de banco é um objeto {nome, reconhece(paginas), ler(paginas)} em LEITORES.
-// Só a tabela de lançamentos é lida; cabeçalho (nome, CPF, agência, conta), saldos e rodapé
-// são descartados.
+// Só a tabela de lançamentos é lida (os "futuros" à parte, para a Previsão) e o saldo do topo;
+// nome, CPF, agência, conta e rodapé são descartados.
 import { ErroImportacao, parseData, parseValor } from '../util.js';
 
 const DATA = /^\d{2}\/\d{2}\/\d{4}$/;
@@ -59,6 +59,18 @@ function separaValorGrudado(linha, cols) {
   return nova;
 }
 
+/**
+ * Saldo da conta no topo do extrato ("Saldo em conta R$ -4.292,65": ali o sinal vem impresso,
+ * ao contrário da coluna Saldo da tabela) e a data dele ("Emitido em", senão o fim do período).
+ */
+export function saldoDoExtrato(paginas) {
+  const t = (paginas[0] ? paginas[0].texto : '').replace(/\s+/g, ' ');
+  const v = t.match(/Saldo em conta R\$ ?(-?[\d.]+,\d{2})/);
+  const d = t.match(/Emitido em:? ?(\d{2}\/\d{2}\/\d{4})/) || t.match(/até (\d{2}\/\d{2}\/\d{4})/);
+  if (!v || !d) return null;
+  return { valor: parseValor(v[1]), data: parseData(d[1]) };
+}
+
 export const LeitorItauContaCorrente = {
   nome: 'Itaú - conta corrente',
 
@@ -70,7 +82,7 @@ export const LeitorItauContaCorrente = {
   },
 
   ler(paginas) {
-    const transacoes = [];
+    const transacoes = [], futuros = [];
     let ignorados = 0, falhas = 0;
     let modo = 'inicio';
     let cols = null;
@@ -99,21 +111,19 @@ export const LeitorItauContaCorrente = {
             if (linha.slice(1).some((w) => cols.lanc - 2 <= w.x0 && w.x0 < cols.valor)) falhas++;
             continue; // senão: linha só de saldo do dia
           }
-          if (modo === 'futuro') { ignorados++; atual = 'pular'; ultimoTop = primeira.top; continue; }
           atual = {
             data: parseData(primeira.text),
             valor: parseValor(valorW.text),
             lanc: linha.filter((w) => cols.lanc - 2 <= w.x0 && w.x0 < cols.desc - 2).map((w) => w.text),
             desc: linha.filter((w) => w !== valorW && cols.desc - 2 <= w.x0 && w.x0 < valorW.x0).map((w) => w.text),
           };
-          transacoes.push(atual);
+          if (modo === 'futuro') { ignorados++; futuros.push(atual); } else transacoes.push(atual);
           ultimoTop = primeira.top;
           continue;
         }
         // linha sem data: continuação da descrição
         if (atual && primeira.x0 >= cols.lanc - 2 && primeira.top - ultimoTop < 25) {
           ultimoTop = primeira.top;
-          if (atual === 'pular') continue;
           for (const w of linha) {
             if (w.x0 < cols.desc - 2) atual.lanc.push(w.text);
             else if (w.x1 < cols.valor) atual.desc.push(w.text);
@@ -123,14 +133,15 @@ export const LeitorItauContaCorrente = {
       if (modo === 'fim') break;
     }
     const avisos = [];
-    if (ignorados) avisos.push(`${ignorados} lançamento(s) futuro(s) ignorado(s).`);
+    if (ignorados) avisos.push(`${ignorados} lançamento(s) futuro(s) não importado(s) (vão para a Previsão).`);
     if (falhas) avisos.push(`ATENÇÃO: ${falhas} linha(s) do PDF não puderam ser lidas. Confira o extrato.`);
+    const saida = (t) => ({
+      data: t.data, valor: t.valor,
+      descricao: t.desc.join(' ') || t.lanc.join(' '),
+      tipoTransacao: t.lanc.join(' ') || null, fitid: null,
+    });
     return {
-      transacoes: transacoes.map((t) => ({
-        data: t.data, valor: t.valor,
-        descricao: t.desc.join(' ') || t.lanc.join(' '),
-        tipoTransacao: t.lanc.join(' ') || null, fitid: null,
-      })),
+      transacoes: transacoes.map(saida), futuros: futuros.map(saida), saldo: saldoDoExtrato(paginas),
       formato: 'pdf', tipoConta: 'conta', ignorados: ignorados + falhas, avisos,
     };
   },

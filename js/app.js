@@ -8,6 +8,7 @@ import { viewLancamentos } from './views/lancamentos.js';
 import { viewNovo } from './views/novo.js';
 import { viewImportar } from './views/importar.js';
 import { viewCadastros } from './views/cadastros.js';
+import { viewPrevisao } from './views/previsao.js';
 
 const ROTAS = {
   '/': ['Início', viewDashboard],
@@ -15,6 +16,7 @@ const ROTAS = {
   '/novo': ['Novo lançamento', viewNovo],
   '/importar': ['Importar extrato', viewImportar],
   '/cadastros': ['Cadastros', viewCadastros],
+  '/previsao': ['Previsão', viewPrevisao],
 };
 
 const main = document.getElementById('conteudo');

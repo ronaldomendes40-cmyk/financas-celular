@@ -6,6 +6,7 @@ import { lerCsv } from './importers/csv.js';
 import { lerOfx } from './importers/ofx.js';
 import { lerPdf } from './importers/pdf.js';
 import { mascarar } from './masking.js';
+import { ehSalario } from './previsao.js';
 import { classificarNovo } from './regras.js';
 import { agoraIso, ErroImportacao, normalizar } from './util.js';
 
@@ -91,8 +92,33 @@ export async function importar(db, bytes, nomeArquivo, contaId, mapeamento, getD
   imp.novos = novos;
   imp.existentes = imp.lidos - novos;
   const avisos = [...resultado.avisos];
+  const { saldo, previstos } = guardarSaldoEFuturos(db, conta, resultado, imp.id);
   return {
+    saldo, previstos,
     importacao_id: imp.id, formato, conta: conta.apelido, lidos: imp.lidos, existentes: imp.existentes,
     novos, classificados_por_regra: porRegra, pendentes, ignorados: resultado.ignorados, avisos,
   };
+}
+
+/**
+ * Extrato de conta com saldo no topo: guarda o saldo e troca os previstos "do extrato" desta conta
+ * pelos futuros deste arquivo. Só se o extrato não for mais antigo que o último saldo conhecido.
+ */
+function guardarSaldoEFuturos(db, conta, resultado, importacaoId) {
+  if (conta.tipo !== 'conta' || !resultado.saldo) return { saldo: null, previstos: 0 };
+  const { data, valor } = resultado.saldo;
+  const ultimo = db.saldos.filter((x) => x.conta_id === conta.id).map((x) => x.data).sort().at(-1);
+  if (ultimo && data < ultimo) return { saldo: null, previstos: 0 };
+  db.saldos = db.saldos.filter((x) => !(x.conta_id === conta.id && x.data === data));
+  inserir(db, 'saldos', { conta_id: conta.id, data, valor_centavos: valor, origem: 'extrato', importacao_id: importacaoId, criado_em: agoraIso() });
+  db.previstos = db.previstos.filter((p) => !(p.conta_id === conta.id && p.origem === 'extrato'));
+  const futuros = resultado.futuros || [];
+  for (const f of futuros) {
+    const descricao = mascarar(f.descricao).slice(0, 300);
+    inserir(db, 'previstos', {
+      data: f.data, valor_centavos: Math.abs(f.valor), tipo: f.valor > 0 ? 'entrada' : 'saida', descricao,
+      salario: f.valor > 0 && ehSalario(f.tipoTransacao, descricao), conta_id: conta.id, origem: 'extrato', importacao_id: importacaoId,
+    });
+  }
+  return { saldo: { data, valor_centavos: valor }, previstos: futuros.length };
 }

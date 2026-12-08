@@ -1,7 +1,7 @@
 // Importação de extrato (OFX, CSV, PDF) com resumo e mapeamento de colunas de CSV.
 import { api, cadastros } from '../api.js';
 import { atualizarBadge } from '../app.js';
-import { confirmar, h, pedir, toast } from '../ui.js';
+import { confirmar, dataBr, h, moeda, pedir, toast } from '../ui.js';
 
 export async function viewImportar(main) {
   const conta = h('select', { required: true });
@@ -90,6 +90,8 @@ function resumo(r) {
     h('p', {}, `${r.classificados_por_regra} classificado(s) automaticamente por regra · `,
       h('strong', {}, `${r.pendentes} pendente(s)`)),
     r.avisos.length ? h('ul', { class: 'aviso' }, r.avisos.map((a) => h('li', {}, a))) : null,
+    r.saldo ? h('p', {}, `Saldo da conta em ${dataBr(r.saldo.data)}: `, h('strong', { class: 'num' }, moeda(r.saldo.valor_centavos)),
+      ` · ${r.previstos} lançamento(s) futuro(s) na previsão. `, h('a', { href: '#/previsao' }, 'Ver previsão')) : null,
     r.pendentes ? h('a', { class: 'btn primario bloco', href: '#/lancamentos?pendentes=1' }, 'Classificar pendentes') : null);
 }
 

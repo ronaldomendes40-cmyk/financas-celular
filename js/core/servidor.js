@@ -5,6 +5,7 @@ import { destino, destinoLancamento } from './destino.js';
 import { importar } from './importar.js';
 import { mascarar } from './masking.js';
 import { detalhe, intervaloMes, resumo } from './painel.js';
+import { ehSalario, previsao } from './previsao.js';
 import * as regras from './regras.js';
 import { Cofre, CONFIG, ErroCofre } from './cofre.js';
 import { agoraIso, ErroImportacao, normalizar } from './util.js';
@@ -231,6 +232,8 @@ export function criarServidor(cofre, { getDocument } = {}) {
     const imp = pegar(db, 'importacoes', p.id);
     const ids = new Set(db.lancamentos.filter((l) => l.importacao_id === imp.id).map((l) => l.id));
     db.lancamentos = db.lancamentos.filter((l) => !ids.has(l.id));
+    db.saldos = db.saldos.filter((x) => x.importacao_id !== imp.id);
+    db.previstos = db.previstos.filter((x) => x.importacao_id !== imp.id);
     remover(db, 'importacoes', imp.id);
     return { removidos: ids.size };
   });
@@ -244,6 +247,48 @@ export function criarServidor(cofre, { getDocument } = {}) {
   rota('GET', '/api/dashboard/detalhe', ({ db, params }) => detalhe(db, params.mes, {
     categoria_id: params.categoria_id ?? null, pessoa_id: params.pessoa_id ?? null, dia: params.dia ?? null, tipo: params.tipo ?? 'saida',
   }));
+
+  // ---- previsão: saldo da conta, previstos e salário estimado ----
+  const hojeLocal = () => {
+    const d = new Date(CONFIG.agora());
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
+  const previstoOut = (db, x, hoje) => ({
+    id: x.id, data: x.data, valor_centavos: x.valor_centavos, tipo: x.tipo, descricao: x.descricao, salario: !!x.salario,
+    conta_id: x.conta_id, conta: (obter(db, 'contas', x.conta_id) || {}).apelido || null, origem: x.origem, passado: x.data < hoje,
+  });
+  const dadosPrevisto = (db, json, x = {}) => {
+    const descricao = mascarar(texto(json.descricao ?? x.descricao, 'Descrição'));
+    const tipo = umDe(json.tipo ?? x.tipo, ['entrada', 'saida'], 'Tipo');
+    return {
+      data: dataIso(json.data ?? x.data), valor_centavos: inteiroPositivo(json.valor_centavos ?? x.valor_centavos, 'Valor'),
+      tipo, descricao, salario: tipo === 'entrada' && ehSalario(null, descricao),
+      conta_id: refId(db, 'contas', 'conta_id' in json ? json.conta_id : x.conta_id, 'Conta'),
+    };
+  };
+  rota('GET', '/api/previsao', ({ db }) => previsao(db, hojeLocal()));
+  rota('GET', '/api/previstos', ({ db }) => {
+    const hoje = hojeLocal();
+    return [...db.previstos].sort((a, b) => a.data.localeCompare(b.data) || a.id - b.id).map((x) => previstoOut(db, x, hoje));
+  });
+  rota('POST', '/api/previstos', ({ db, json }) =>
+    previstoOut(db, inserir(db, 'previstos', { ...dadosPrevisto(db, json), origem: 'manual', importacao_id: null }), hojeLocal()));
+  rota('PATCH', '/api/previstos/:id', ({ db, json, p }) => {
+    const x = pegar(db, 'previstos', p.id);
+    Object.assign(x, dadosPrevisto(db, json, x), { origem: 'manual' });
+    return previstoOut(db, x, hojeLocal());
+  });
+  rota('DELETE', '/api/previstos/:id', ({ db, p }) => { pegar(db, 'previstos', p.id); remover(db, 'previstos', p.id); return { ok: true }; });
+  rota('POST', '/api/saldos', ({ db, json }) => {
+    const conta = obter(db, 'contas', json.conta_id);
+    if (!conta || conta.tipo !== 'conta') throw erro(422, 'Escolha uma conta corrente.');
+    const v = json.valor_centavos;
+    if (!Number.isInteger(v) || Math.abs(v) >= 1e12) throw erro(422, 'Saldo: valor inválido.');
+    const data = dataIso(json.data);
+    db.saldos = db.saldos.filter((x) => !(x.conta_id === conta.id && x.data === data));
+    const novo = inserir(db, 'saldos', { conta_id: conta.id, data, valor_centavos: v, origem: 'manual', importacao_id: null, criado_em: agoraIso() });
+    return { id: novo.id, conta_id: conta.id, data, valor_centavos: v };
+  });
 
   // ---- despacho ----
   let ultimoUso = CONFIG.agora();

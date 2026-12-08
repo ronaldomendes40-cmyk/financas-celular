@@ -44,8 +44,9 @@ export const PADROES_TRANSFERENCIA = [
   /\bFATURA\b/, /\bPAGAMENTO RECEBIDO\b/, /\bPAGTO FATURA\b/, /\bITAU (VISA|MASTER|MC)\b/, /\bRESGATE\b/, /\bAPLICACAO\b/,
 ];
 
-export const VERSAO_BANCO = 2;
-const TABELAS = ['pessoas', 'categorias', 'contas', 'lancamentos', 'regras', 'lotes', 'importacoes'];
+export const VERSAO_BANCO = 3;
+// saldos: {conta_id, data, valor_centavos COM sinal, origem}; previstos: lançamentos futuros conhecidos.
+const TABELAS = ['pessoas', 'categorias', 'contas', 'lancamentos', 'regras', 'lotes', 'importacoes', 'saldos', 'previstos'];
 
 export function novoBanco() {
   const db = { versao: VERSAO_BANCO, seq: {} };
@@ -117,12 +118,20 @@ export function categoriaEntrada(db, nome) {
 
 /**
  * Atualiza bancos antigos (já gravados no celular ou vindos de backup). Idempotente.
+ * v3: tabelas saldos e previstos.
  * v2: novas categorias de entrada (Salário com subcategorias, Viagens (empresa), PIX recebido...),
  * "Reembolso" vira "Estornos e reembolsos", destino do salário separado do PIX e
  * classificação automática das entradas ainda sem categoria.
  */
-export function migrar(db, { destinoDe, classificar } = {}) {
-  if ((db.versao || 1) >= 2) return db;
+export function migrar(db, opts = {}) {
+  if ((db.versao || 1) < 2) migrarV2(db, opts);
+  // v3: saldo da conta e previstos (Previsão)
+  for (const t of TABELAS) if (!db[t]) db[t] = [];
+  db.versao = Math.max(db.versao, VERSAO_BANCO);
+  return db;
+}
+
+function migrarV2(db, { destinoDe, classificar }) {
   const raizes = () => db.categorias.filter((c) => c.tipo === 'entrada' && !c.parent_id);
   const antigo = raizes().find((c) => c.nome === 'Reembolso');
   if (antigo && !raizes().some((c) => c.nome === 'Estornos e reembolsos')) antigo.nome = 'Estornos e reembolsos';
@@ -147,5 +156,4 @@ export function migrar(db, { destinoDe, classificar } = {}) {
     for (const l of db.lancamentos) if (l.tipo === 'entrada' && !l.categoria_id && !l.classificado_por) classificar(db, l);
   }
   db.versao = 2;
-  return db;
 }

@@ -239,3 +239,41 @@ button.kpi { text-align: left; cursor: pointer; }
 @media (forced-colors: active) { .legenda .cor, .donut circle.fatia { forced-color-adjust: none; } }
 
 .login hr { border: 0; border-top: 1px solid var(--borda); margin: 1.5rem 0 .5rem; width: 100%; }
+
+/* Ranking (barras horizontais) */
+.ranking { list-style: none; margin: 0; padding: 0; }
+.ranking button {
+  display: block; width: 100%; text-align: left; background: none; border: 0; padding: 8px 4px;
+  border-radius: 8px; cursor: pointer;
+}
+.ranking button:hover, .ranking button:focus-visible { background: var(--surface-2); }
+.ranking .pct { color: var(--text-secondary); font-size: .8rem; width: 3.2em; text-align: right; }
+.ranking-nome { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ranking-trilho { display: block; height: 8px; margin-top: 6px; border-radius: 4px; background: var(--surface-2); overflow: hidden; }
+.ranking-barra { display: block; height: 100%; border-radius: 4px; }
+.legenda-linha { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-bottom: 6px; align-items: center; }
+.legenda-linha .cor { width: 12px; height: 12px; border-radius: 3px; flex: none; }
+.barras .mes-sel { fill: var(--surface-2); }
+.barras text.forte { font-weight: 700; fill: var(--text-primary); }
+.barras text.res-pos { fill: var(--ok); font-weight: 600; }
+.barras text.res-neg { fill: var(--perigo); font-weight: 600; }
+
+/* Resultado do mês e previsão */
+.resultado .valor-grande { font-size: 1.6rem; font-weight: 700; margin: 2px 0 4px; }
+.resultado .pos { color: var(--ok); }
+.resultado .neg { color: var(--perigo); }
+.comparacao { display: grid; grid-template-columns: auto 1fr auto; gap: 6px 10px; align-items: center; margin: 10px 0 4px; }
+.comparacao .trilho { height: 10px; border-radius: 5px; background: var(--surface-2); overflow: hidden; }
+.comparacao .trilho span { display: block; height: 100%; border-radius: 5px; }
+.aviso-pend { display: block; width: 100%; text-align: left; border: 0; border-radius: 10px; padding: 8px 10px; margin-top: 10px;
+  background: var(--pendente-bg); color: var(--pendente-tx); font-size: .85rem; cursor: pointer; }
+.situacao li { padding: 6px 0; }
+.situacao .neg, .mes-prev .neg { color: var(--perigo); }
+.situacao .pos, .mes-prev .pos { color: var(--ok); }
+.mes-prev .item { padding: 8px 4px; }
+.mes-prev .rodape { border-top: 1px solid var(--borda); margin-top: 8px; padding-top: 8px; }
+.etiqueta { display: inline-block; font-size: .7rem; padding: 1px 6px; border-radius: 6px; background: var(--surface-2); color: var(--text-secondary); margin-left: 6px; vertical-align: middle; }
+.botoes { display: flex; flex-wrap: wrap; gap: 8px; }
+.botoes .btn { flex: 1 1 140px; }
+.bloco-sub { display: block; }
+.btn.pequeno { min-height: 34px; padding: 0 10px; font-size: .85rem; flex: none; }
