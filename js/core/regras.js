@@ -3,7 +3,7 @@
 // - Novas importações aplicam as regras (classificado_por = "regra").
 // - "Aplicar aos outros meses": prévia, lote, desfazer.
 // - NUNCA altera lançamento com classificado_por = "manual".
-import { categoriaTransferencia, inserir, obter, PADROES_TRANSFERENCIA } from './dados.js';
+import { categoriaEntrada, categoriaTransferencia, ENTRADAS_AUTOMATICAS, inserir, obter, PADROES_TRANSFERENCIA } from './dados.js';
 import { agoraIso, normalizar } from './util.js';
 
 export function buscarRegra(db, destino, tipo) {
@@ -34,6 +34,14 @@ export function classificarNovo(db, l) {
   if (PADROES_TRANSFERENCIA.some((p) => p.test(txt))) {
     const cat = categoriaTransferencia(db);
     if (cat) { l.categoria_id = cat.id; l.classificado_por = 'regra'; return true; }
+  }
+  if (l.tipo === 'entrada') {
+    const tipo = normalizar(l.tipo_transacao || '');
+    for (const a of ENTRADAS_AUTOMATICAS) {
+      if (!a.padrao.test(a.campo === 'tipo' ? tipo : txt)) continue;
+      const cat = categoriaEntrada(db, a.categoria);
+      if (cat) { l.categoria_id = cat.id; l.classificado_por = 'regra'; return true; }
+    }
   }
   return false;
 }

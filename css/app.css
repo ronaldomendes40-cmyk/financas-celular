@@ -99,6 +99,7 @@ main { padding: 0 16px 16px; max-width: 720px; margin: 0 auto; outline: none; }
 .pequeno { font-size: .8rem; }
 .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .entrada-tx { color: var(--ok); }
+.forte { font-weight: 600; }
 .centro { text-align: center; }
 .erro { color: var(--perigo); }
 

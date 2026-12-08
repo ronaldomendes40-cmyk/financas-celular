@@ -6,7 +6,9 @@
 // - Bloqueio após tentativas erradas: 5 erros -> 15 min, dobrando, teto 24 h (contador próprio
 //   para o código de recuperação).
 // - `armazenamento` = {get, set, del} (IndexedDB no navegador, memória nos testes).
-import { novoBanco } from './dados.js';
+import { migrar, novoBanco } from './dados.js';
+import { destinoLancamento } from './destino.js';
+import { classificarNovo } from './regras.js';
 
 export const CONFIG = {
   PIN_MIN: 6,
@@ -82,7 +84,8 @@ async function cifrar(chave, obj) {
 
 async function decifrar(chave, blob) {
   const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: deB64(blob.iv) }, chave, deB64(blob.ct));
-  return JSON.parse(new TextDecoder().decode(pt));
+  // Bancos antigos são atualizados ao abrir (grava na próxima alteração).
+  return migrar(JSON.parse(new TextDecoder().decode(pt)), { destinoDe: destinoLancamento, classificar: classificarNovo });
 }
 
 function duracaoBloqueio(n) {

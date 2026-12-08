@@ -1,4 +1,5 @@
-// Dados do dashboard: gastos (saídas) do mês por pessoa, por categoria e por dia.
+// Dados do dashboard: gastos (saídas) do mês por pessoa, por categoria e por dia;
+// entradas por tipo (categoria) e quanto entrou de transferências suas (à parte).
 // Transferências/pagamento de fatura (ignorar_dashboard) ficam de fora.
 import { estaPendente, lancamentoOut, obter } from './dados.js';
 
@@ -37,27 +38,43 @@ function agrupa(itens, chave) {
 
 const pessoaDe = (db, l) => { const p = obter(db, 'pessoas', l.pessoa_id); return p ? [p.id, p.nome] : [SEM, 'Sem pessoa']; };
 
+/** Entradas em Transferência (resgates, poupança, PIX entre contas suas), só das contas correntes. */
+function transferenciasRecebidas(db, mes) {
+  return db.lancamentos.filter((l) => {
+    if (l.tipo !== 'entrada' || l.data.slice(0, 7) !== mes) return false;
+    const c = obter(db, 'categorias', l.categoria_id);
+    const conta = obter(db, 'contas', l.conta_id);
+    return c && c.ignorar_dashboard && (!conta || conta.tipo === 'conta');
+  }).reduce((a, l) => a + l.valor_centavos, 0);
+}
+
 export function resumo(db, mes) {
   const [, ano, m] = intervaloMes(mes);
   const lanc = doMes(db, mes);
   const saidas = lanc.filter((l) => l.tipo === 'saida');
+  const entradas = lanc.filter((l) => l.tipo === 'entrada');
+  const porEntrada = agrupa(entradas, (l) => raiz(db, l));
   const dias = new Date(Date.UTC(ano, m, 0)).getUTCDate();
   const porDia = Array(dias).fill(0);
   for (const l of saidas) porDia[Number(l.data.slice(8, 10)) - 1] += l.valor_centavos;
   return {
     mes,
-    entradas: lanc.filter((l) => l.tipo === 'entrada').reduce((a, l) => a + l.valor_centavos, 0),
+    entradas: entradas.reduce((a, l) => a + l.valor_centavos, 0),
+    salario: porEntrada.filter((f) => f.nome === 'Salário').reduce((a, f) => a + f.total, 0),
     saidas: saidas.reduce((a, l) => a + l.valor_centavos, 0),
     pendentes: db.lancamentos.filter((l) => l.data.slice(0, 7) === mes && estaPendente(db, l)).length,
     por_pessoa: agrupa(saidas, (l) => pessoaDe(db, l)),
     por_categoria: agrupa(saidas, (l) => raiz(db, l)),
+    por_categoria_entrada: porEntrada,
+    transferencias_entrada: transferenciasRecebidas(db, mes),
     por_dia: porDia.map((total, i) => ({ dia: i + 1, total })),
   };
 }
 
-export function detalhe(db, mes, { categoria_id: cat, pessoa_id: pes, dia } = {}) {
+export function detalhe(db, mes, { categoria_id: cat, pessoa_id: pes, dia, tipo = 'saida' } = {}) {
   intervaloMes(mes);
-  let itens = doMes(db, mes).filter((l) => l.tipo === 'saida');
+  if (!['entrada', 'saida'].includes(tipo || 'saida')) throw Object.assign(new Error('Tipo inválido.'), { status: 422 });
+  let itens = doMes(db, mes).filter((l) => l.tipo === (tipo || 'saida'));
   if (cat !== undefined && cat !== null) itens = itens.filter((l) => raiz(db, l)[0] === Number(cat));
   if (pes !== undefined && pes !== null) itens = itens.filter((l) => (l.pessoa_id || SEM) === Number(pes));
   if (dia !== undefined && dia !== null) itens = itens.filter((l) => Number(l.data.slice(8, 10)) === Number(dia));

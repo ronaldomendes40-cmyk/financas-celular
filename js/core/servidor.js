@@ -1,7 +1,7 @@
 // "API" local: as telas chamam os mesmos caminhos (/api/...) da versão com servidor, mas
 // quem responde é este módulo, dentro do aparelho. Toda alteração é gravada criptografada.
 import { categoriaTransferencia, estaPendente, inserir, lancamentoOut, nomeCategoria, obter, remover } from './dados.js';
-import { destino, } from './destino.js';
+import { destino, destinoLancamento } from './destino.js';
 import { importar } from './importar.js';
 import { mascarar } from './masking.js';
 import { detalhe, intervaloMes, resumo } from './painel.js';
@@ -176,7 +176,7 @@ export function criarServidor(cofre, { getDocument } = {}) {
     if (conteudo.includes('valor_centavos')) l.valor_centavos = inteiroPositivo(json.valor_centavos, 'Valor');
     if (conteudo.includes('tipo')) l.tipo = umDe(json.tipo, ['entrada', 'saida'], 'Tipo');
     if (conteudo.includes('descricao')) l.descricao = mascarar(texto(json.descricao, 'Descrição'));
-    if (conteudo.length) l.destino = destino(l.descricao, l.data);
+    if (conteudo.length) l.destino = destinoLancamento(l.descricao, l.data, l.tipo_transacao);
     let regra = null;
     if (['categoria_id', 'pessoa_id', 'motivo'].some((k) => k in json)) {
       if ('categoria_id' in json) l.categoria_id = refId(db, 'categorias', json.categoria_id, 'Categoria');
@@ -242,7 +242,7 @@ export function criarServidor(cofre, { getDocument } = {}) {
   // ---- dashboard ----
   rota('GET', '/api/dashboard', ({ db, params }) => resumo(db, params.mes));
   rota('GET', '/api/dashboard/detalhe', ({ db, params }) => detalhe(db, params.mes, {
-    categoria_id: params.categoria_id ?? null, pessoa_id: params.pessoa_id ?? null, dia: params.dia ?? null,
+    categoria_id: params.categoria_id ?? null, pessoa_id: params.pessoa_id ?? null, dia: params.dia ?? null, tipo: params.tipo ?? 'saida',
   }));
 
   // ---- despacho ----

@@ -18,8 +18,25 @@ export const CATEGORIAS = {
     Pessoal: ['Cuidados pessoais', 'Presentes', 'Mesada'],
     'Outros gastos': [],
   },
-  entrada: { 'Salário': [], 'Renda extra': [], Reembolso: [], Rendimentos: [], 'Outras entradas': [] },
+  entrada: {
+    'Salário': ['Salário mensal', 'Adiantamento salarial', '13º / Férias / PLR'],
+    'Viagens (empresa)': ['Adiantamento de viagem', 'Reembolso de despesas'],
+    'PIX recebido': [],
+    'Estornos e reembolsos': [],
+    Rendimentos: [],
+    'Renda extra': [],
+    'Outras entradas': [],
+  },
 };
+
+// Entradas sem regra: classificação automática pela categoria (raiz) de entrada com este nome.
+// O salário é reconhecido pelo TIPO do lançamento no extrato ("SALÁRIO"), porque o depósito de
+// viagem da empresa vem com a mesma descrição, mas como "PIX RECEBIDO".
+export const ENTRADAS_AUTOMATICAS = [
+  { campo: 'tipo', padrao: /\bSALARIO\b/, categoria: 'Salário' },
+  { campo: 'texto', padrao: /\b(ESTORNO|DEVOLUCAO|REEMBOLSO)\b/, categoria: 'Estornos e reembolsos' },
+  { campo: 'texto', padrao: /\bPIX\b/, categoria: 'PIX recebido' },
+];
 
 // Padrões (sobre "TIPO DESCRIÇÃO" normalizado) de movimentação entre contas próprias /
 // pagamento de fatura: viram Transferência, para não contar o mesmo gasto duas vezes.
@@ -27,10 +44,11 @@ export const PADROES_TRANSFERENCIA = [
   /\bFATURA\b/, /\bPAGAMENTO RECEBIDO\b/, /\bPAGTO FATURA\b/, /\bITAU (VISA|MASTER|MC)\b/, /\bRESGATE\b/, /\bAPLICACAO\b/,
 ];
 
+export const VERSAO_BANCO = 2;
 const TABELAS = ['pessoas', 'categorias', 'contas', 'lancamentos', 'regras', 'lotes', 'importacoes'];
 
 export function novoBanco() {
-  const db = { versao: 1, seq: {} };
+  const db = { versao: VERSAO_BANCO, seq: {} };
   for (const t of TABELAS) db[t] = [];
   for (const nome of PESSOAS) inserir(db, 'pessoas', { nome, ativo: true });
   for (const [tipo, grupos] of Object.entries(CATEGORIAS)) {
@@ -90,4 +108,44 @@ export function lancamentoOut(db, l) {
     conta_id: l.conta_id, conta: conta ? conta.apelido : null, origem: l.origem,
     classificado_por: l.classificado_por, pendente: estaPendente(db, l),
   };
+}
+
+/** Raiz de entrada ativa com este nome (ou null). */
+export function categoriaEntrada(db, nome) {
+  return db.categorias.find((c) => c.nome === nome && c.tipo === 'entrada' && !c.parent_id && c.ativo) || null;
+}
+
+/**
+ * Atualiza bancos antigos (já gravados no celular ou vindos de backup). Idempotente.
+ * v2: novas categorias de entrada (Salário com subcategorias, Viagens (empresa), PIX recebido...),
+ * "Reembolso" vira "Estornos e reembolsos", destino do salário separado do PIX e
+ * classificação automática das entradas ainda sem categoria.
+ */
+export function migrar(db, { destinoDe, classificar } = {}) {
+  if ((db.versao || 1) >= 2) return db;
+  const raizes = () => db.categorias.filter((c) => c.tipo === 'entrada' && !c.parent_id);
+  const antigo = raizes().find((c) => c.nome === 'Reembolso');
+  if (antigo && !raizes().some((c) => c.nome === 'Estornos e reembolsos')) antigo.nome = 'Estornos e reembolsos';
+  for (const [nome, subs] of Object.entries(CATEGORIAS.entrada)) {
+    let pai = raizes().find((c) => c.nome === nome);
+    if (!pai) pai = inserir(db, 'categorias', { nome, parent_id: null, tipo: 'entrada', ativo: true, ignorar_dashboard: false });
+    for (const s of subs) {
+      if (!db.categorias.some((c) => c.parent_id === pai.id && c.nome === s)) {
+        inserir(db, 'categorias', { nome: s, parent_id: pai.id, tipo: 'entrada', ativo: true, ignorar_dashboard: false });
+      }
+    }
+  }
+  if (destinoDe) for (const l of db.lancamentos) l.destino = destinoDe(l.descricao, l.data, l.tipo_transacao);
+  // Regra de entrada que aponta para Salário passa a valer só para o salário (não para o PIX do mesmo pagador).
+  const ehSalario = (id) => { const c = obter(db, 'categorias', id); const r = c && (obter(db, 'categorias', c.parent_id) || c); return !!r && r.nome === 'Salário'; };
+  for (const r of db.regras) {
+    const novo = `SALARIO ${r.destino}`;
+    if (r.tipo === 'entrada' && !r.destino.startsWith('SALARIO ') && ehSalario(r.categoria_id)
+      && !db.regras.some((x) => x.destino === novo && x.tipo === 'entrada')) r.destino = novo;
+  }
+  if (classificar) {
+    for (const l of db.lancamentos) if (l.tipo === 'entrada' && !l.categoria_id && !l.classificado_por) classificar(db, l);
+  }
+  db.versao = 2;
+  return db;
 }

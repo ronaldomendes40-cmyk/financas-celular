@@ -1,4 +1,5 @@
-// Dashboard: resumo do mês, donut por pessoa e por categoria (clicáveis) e barras por dia.
+// Dashboard: resumo do mês, salário x gastos, entradas por tipo, gastos por pessoa e por categoria
+// (donuts clicáveis) e barras por dia.
 import { api } from '../api.js';
 import { barrasPorDia, donut } from '../charts.js';
 import { abrirSheet, carregando, dataBr, erroBox, h, mesAtual, mesNome, moeda, seletorMes } from '../ui.js';
@@ -19,6 +20,12 @@ export async function viewDashboard(main) {
         h('div', { class: 'kpi' }, h('span', {}, 'Gastos'), h('b', { class: 'num' }, moeda(d.saidas))),
         h('button', { class: 'kpi', type: 'button', onclick: () => { location.hash = `#/lancamentos?pendentes=1&mes=${mesSel}`; } },
           h('span', {}, 'Pendentes'), h('b', {}, String(d.pendentes)))),
+      salarioEGastos(d),
+      h('section', { class: 'card' }, h('h2', {}, 'Entradas por tipo'),
+        donut(d.por_categoria_entrada, { vazio: 'Nenhuma entrada neste mês.', aoClicar: (f) => detalhe(f, 'categoria', desenhar, 'entrada') }),
+        d.transferencias_entrada ? h('p', { class: 'sec pequeno' },
+          `Também entrou ${moeda(d.transferencias_entrada)} de transferências suas (outra conta, poupança, resgate). `,
+          'Esse valor não é somado nas entradas.') : null),
       h('section', { class: 'card' }, h('h2', {}, 'Gastos por pessoa'),
         donut(d.por_pessoa, { aoClicar: (f) => detalhe(f, 'pessoa', desenhar) })),
       h('section', { class: 'card' }, h('h2', {}, 'Gastos por categoria'),
@@ -32,9 +39,21 @@ export async function viewDashboard(main) {
   await desenhar();
 }
 
-async function detalhe(fatia, tipo, redesenhar) {
+function salarioEGastos(d) {
+  const sobra = d.entradas - d.saidas;
+  const linha = (rotulo, valor, classe = '') => h('li', { class: `linha entre item ${classe}` },
+    h('span', { class: 'cresce' }, rotulo), h('span', { class: 'num' }, valor));
+  return h('section', { class: 'card' }, h('h2', {}, 'Salário e gastos do mês'),
+    h('ul', { class: 'lista' },
+      linha('Salário', moeda(d.salario)),
+      linha('Outras entradas (viagens, PIX, estornos...)', moeda(d.entradas - d.salario)),
+      linha('Gastos', moeda(d.saidas)),
+      linha(sobra >= 0 ? 'Sobrou no mês' : 'Faltou no mês', moeda(Math.abs(sobra)), sobra >= 0 ? 'entrada-tx forte' : 'erro forte')));
+}
+
+async function detalhe(fatia, tipo, redesenhar, sentido = 'saida') {
   const ids = fatia.outros ? fatia.outros : [fatia];
-  const params = { mes: mesSel };
+  const params = { mes: mesSel, ...(sentido === 'entrada' ? { tipo: 'entrada' } : {}) };
   // "Outros" agrega várias fatias: busca cada uma e junta
   const respostas = await Promise.all(ids.map((f) => api('/api/dashboard/detalhe', {
     params: { ...params, [tipo === 'pessoa' ? 'pessoa_id' : tipo === 'categoria' ? 'categoria_id' : 'dia']: tipo === 'dia' ? f.dia : f.id },

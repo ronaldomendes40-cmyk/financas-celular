@@ -30,6 +30,15 @@ export function destino(descricao, data = null) {
   return s;
 }
 
+/**
+ * Destino gravado no lançamento. O salário ganha o prefixo "SALARIO " (pelo tipo do extrato),
+ * para a regra do salário não se misturar com a dos PIX do mesmo pagador (mesma descrição).
+ */
+export function destinoLancamento(descricao, data = null, tipoTransacao = null) {
+  const d = destino(descricao, data);
+  return /\bSALARIO\b/.test(normalizar(tipoTransacao || '')) && !d.startsWith('SALARIO ') ? `SALARIO ${d}` : d;
+}
+
 export function chaveDedup(origem, contaId, ...partes) {
   return sha256hex([origem, String(contaId), ...partes.map(String)].join('|'));
 }

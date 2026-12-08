@@ -10,9 +10,9 @@ const corSerie = (i) => `var(--series-${i + 1})`;
  * Cores: entidades "Sem ..." (id 0) ficam cinza; as demais recebem as cores na ordem
  * do seu id (não do ranking), para a cor acompanhar a entidade.
  */
-export function donut(itens, { aoClicar, rotuloTotal = 'total' } = {}) {
+export function donut(itens, { aoClicar, rotuloTotal = 'total', vazio = 'Sem gastos neste mês.' } = {}) {
   const total = itens.reduce((a, b) => a + b.total, 0);
-  if (!total) return h('p', { class: 'vazio' }, 'Sem gastos neste mês.');
+  if (!total) return h('p', { class: 'vazio' }, vazio);
 
   let fatias = itens.slice();
   if (fatias.length > MAX_FATIAS + 1) {

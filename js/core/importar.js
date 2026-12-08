@@ -1,7 +1,7 @@
 // Fluxo de importação: ler -> mascarar -> deduplicar -> gravar -> aplicar regras.
 // O arquivo só existe na memória durante a leitura; nada dele é guardado.
 import { estaPendente, inserir, obter } from './dados.js';
-import { chaveDedup, destino } from './destino.js';
+import { chaveDedup, destinoLancamento } from './destino.js';
 import { lerCsv } from './importers/csv.js';
 import { lerOfx } from './importers/ofx.js';
 import { lerPdf } from './importers/pdf.js';
@@ -80,7 +80,7 @@ export async function importar(db, bytes, nomeArquivo, contaId, mapeamento, getD
     const desc = mascarar(t.descricao).slice(0, 300);
     const l = inserir(db, 'lancamentos', {
       data: t.data, valor_centavos: Math.abs(t.valor), tipo: t.valor > 0 ? 'entrada' : 'saida',
-      descricao: desc, tipo_transacao: mascarar(t.tipoTransacao) || null, destino: destino(desc, t.data),
+      descricao: desc, tipo_transacao: mascarar(t.tipoTransacao) || null, destino: destinoLancamento(desc, t.data, t.tipoTransacao),
       categoria_id: null, pessoa_id: null, motivo: null, conta_id: conta.id, origem: formato,
       fitid: t.fitid || null, chave_dedup: chave, importacao_id: imp.id, classificado_por: null, criado_em: agoraIso(),
     });
