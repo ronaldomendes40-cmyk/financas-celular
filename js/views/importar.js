@@ -91,7 +91,9 @@ function resumo(r) {
       h('strong', {}, `${r.pendentes} pendente(s)`)),
     r.avisos.length ? h('ul', { class: 'aviso' }, r.avisos.map((a) => h('li', {}, a))) : null,
     r.saldo ? h('p', {}, `Saldo da conta em ${dataBr(r.saldo.data)}: `, h('strong', { class: 'num' }, moeda(r.saldo.valor_centavos)),
-      ` · ${r.previstos} lançamento(s) futuro(s) na previsão. `, h('a', { href: '#/previsao' }, 'Ver previsão')) : null,
+      ` · ${r.previstos} lançamento(s) futuro(s) na previsão. `, h('a', { href: '#/previsao' }, 'Ver previsão'))
+      : r.previstos ? h('p', {}, `${r.previstos} previsto(s) (faturas e lançamentos futuros) incluído(s) na previsão. `,
+        h('a', { href: '#/previsao' }, 'Ver previsão')) : null,
     r.pendentes ? h('a', { class: 'btn primario bloco', href: '#/lancamentos?pendentes=1' }, 'Classificar pendentes') : null);
 }
 

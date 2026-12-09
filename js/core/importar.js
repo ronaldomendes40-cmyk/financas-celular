@@ -64,7 +64,7 @@ export async function importar(db, bytes, nomeArquivo, contaId, mapeamento, getD
   let resultado;
   if (formato === 'ofx') resultado = lerOfx(bytes);
   else if (formato === 'pdf') resultado = await lerPdf(bytes, getDocument);
-  else resultado = lerCsv(bytes, mapeamento || conta.csv_mapeamento || null, conta.tipo);
+  else resultado = lerCsv(bytes, mapeamento || conta.csv_mapeamento || null, conta.tipo, conta.apelido);
   conferirTipo(resultado.tipoConta, conta);
   if (formato === 'csv' && mapeamento) conta.csv_mapeamento = mapeamento;
 
@@ -74,9 +74,11 @@ export async function importar(db, bytes, nomeArquivo, contaId, mapeamento, getD
     criado_em: agoraIso(), formato, conta_id: conta.id, lidos: resultado.transacoes.length, existentes: 0, novos: 0,
   });
   let porRegra = 0, pendentes = 0, novos = 0;
+  const outroFormato = mesmoLancamentoEmOutroFormato(db, conta.id, formato);
   resultado.transacoes.forEach((t, i) => {
     const chave = ks[i];
     if (existentes.has(chave)) return; // já existe: NÃO mexe em nada
+    if (outroFormato(t)) return;       // mesma data e valor já vieram por outro arquivo (ex.: CSV e depois o PDF da fatura)
     existentes.add(chave);
     const desc = mascarar(t.descricao).slice(0, 300);
     const l = inserir(db, 'lancamentos', {
@@ -92,7 +94,9 @@ export async function importar(db, bytes, nomeArquivo, contaId, mapeamento, getD
   imp.novos = novos;
   imp.existentes = imp.lidos - novos;
   const avisos = [...resultado.avisos];
-  const { saldo, previstos } = guardarSaldoEFuturos(db, conta, resultado, imp.id);
+  const { saldo, previstos: doExtrato } = guardarSaldoEFuturos(db, conta, resultado, imp.id);
+  const doArquivo = guardarPrevistosDoArquivo(db, conta, resultado, imp.id, avisos);
+  const previstos = doExtrato + doArquivo;
   return {
     saldo, previstos,
     importacao_id: imp.id, formato, conta: conta.apelido, lidos: imp.lidos, existentes: imp.existentes,
@@ -121,4 +125,62 @@ function guardarSaldoEFuturos(db, conta, resultado, importacaoId) {
     });
   }
   return { saldo: { data, valor_centavos: valor }, previstos: futuros.length };
+}
+
+/**
+ * Dedup entre formatos: o mesmo lançamento pode chegar por arquivos diferentes (ex.: CSV da fatura em
+ * aberto e, depois, o PDF da fatura fechada), com descrições diferentes. Numa mesma conta, uma transação
+ * com a mesma data e o mesmo valor (com sinal) de um lançamento que veio de OUTRO formato é tratada
+ * como já existente. Cada lançamento existente "casa" com uma transação só (duas compras iguais no dia).
+ */
+export function mesmoLancamentoEmOutroFormato(db, contaId, formato) {
+  const disponiveis = new Map();
+  for (const l of db.lancamentos) {
+    if (l.conta_id !== contaId || l.origem === formato || l.origem === 'manual') continue;
+    const k = `${l.data}|${l.tipo === 'entrada' ? l.valor_centavos : -l.valor_centavos}`;
+    disponiveis.set(k, (disponiveis.get(k) || 0) + 1);
+  }
+  return (t) => {
+    const k = `${t.data}|${t.valor}`;
+    const n = disponiveis.get(k) || 0;
+    if (!n) return false;
+    disponiveis.set(k, n - 1);
+    return true;
+  };
+}
+
+/**
+ * Previstos que vêm no próprio arquivo (CSV consolidado do Itaú): faturas do cartão e futuros da conta
+ * corrente. Nunca sobrepõem o que já existe:
+ * - fatura do cartão: os previstos "do arquivo" anteriores desse cartão são trocados pelos novos; se você
+ *   já informou à mão uma fatura do mesmo cartão no mesmo mês, a sua fica e o app só avisa a diferença;
+ * - futuro da conta: entra só se não houver previsto igual (mesma conta, data, valor e sentido).
+ */
+function guardarPrevistosDoArquivo(db, conta, resultado, importacaoId, avisos) {
+  const lista = resultado.previstos || [];
+  if (!lista.length) return 0;
+  const corrente = db.contas.find((c) => c.ativo && c.tipo === 'conta') || null;
+  if (lista.some((p) => p.alvo === 'cartao')) {
+    db.previstos = db.previstos.filter((x) => !(x.conta_id === conta.id && x.origem === 'extrato'));
+  }
+  let n = 0;
+  for (const p of lista) {
+    const contaId = p.alvo === 'cartao' ? conta.id : (corrente ? corrente.id : null);
+    const tipo = p.valor > 0 ? 'entrada' : 'saida';
+    const valor = Math.abs(p.valor);
+    const descricao = mascarar(p.alvo === 'cartao' && p.rotulo ? `Fatura ${conta.apelido} ${p.rotulo}` : p.descricao).slice(0, 300);
+    if (p.alvo === 'cartao') {
+      const sua = db.previstos.find((x) => x.conta_id === conta.id && x.origem === 'manual' && x.tipo === 'saida' && x.data.slice(0, 7) === p.fatura);
+      if (sua) {
+        if (sua.valor_centavos !== valor) avisos.push(`Você já informou "${sua.descricao}" (${(sua.valor_centavos / 100).toFixed(2).replace('.', ',')}); foi mantida. O arquivo diz ${(valor / 100).toFixed(2).replace('.', ',')}: se quiser, edite na Previsão.`);
+        continue;
+      }
+    } else if (db.previstos.some((x) => x.conta_id === contaId && x.data === p.data && x.valor_centavos === valor && x.tipo === tipo)) continue;
+    inserir(db, 'previstos', {
+      data: p.data, valor_centavos: valor, tipo, descricao, salario: tipo === 'entrada' && ehSalario(null, descricao),
+      conta_id: contaId, origem: 'extrato', importacao_id: importacaoId,
+    });
+    n++;
+  }
+  return n;
 }
