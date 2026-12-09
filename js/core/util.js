@@ -16,6 +16,9 @@ export function normalizar(texto) {
     .split(/\s+/).filter(Boolean).join(' ');
 }
 
+/** Normalizado e sem a letra H, para comparar nomes escritos de jeitos diferentes (NATHALIA = NATALIA). */
+export const semH = (texto) => normalizar(texto).replace(/H/g, '');
+
 /** Como str.strip(chars) do Python. */
 export function aparar(s, chars) {
   let i = 0, j = s.length;

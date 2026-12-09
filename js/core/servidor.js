@@ -4,12 +4,12 @@ import { categoriaTransferencia, estaPendente, inserir, lancamentoOut, nomeCateg
 import { destino, destinoLancamento } from './destino.js';
 import { importar } from './importar.js';
 import { mascarar } from './masking.js';
-import { propagarClassificacao } from './parcelas.js';
+import { propagarClassificacao, somaMesesData } from './parcelas.js';
 import { detalhe, intervaloMes, resumo } from './painel.js';
-import { ehSalario, previsao } from './previsao.js';
+import { ehSalario, previsao, previstosRealizados } from './previsao.js';
 import * as regras from './regras.js';
 import { Cofre, CONFIG, ErroCofre } from './cofre.js';
-import { agoraIso, ErroImportacao, normalizar } from './util.js';
+import { agoraIso, ErroImportacao, normalizar, semH } from './util.js';
 
 export const INATIVIDADE_MIN = 10;
 
@@ -21,6 +21,7 @@ export class ErroHttp extends Error {
   }
 }
 const erro = (status, detail, extra = {}) => new ErroHttp(status, { detail, ...extra });
+const MAX_REPETIR = 36; // previsto que se repete todo mês: até 3 anos
 
 // ---- validação simples -------------------------------------------------------------
 function texto(v, nome, { min = 1, max = 300, opcional = false } = {}) {
@@ -143,9 +144,9 @@ export function criarServidor(cofre, { getDocument } = {}) {
     if (params.mes) { intervaloMes(params.mes); itens = itens.filter((l) => l.data.slice(0, 7) === params.mes); }
     if (params.pendentes === 'true') itens = itens.filter((l) => estaPendente(db, l));
     if (params.busca) {
-      const termo = normalizar(params.busca);
-      const bruto = params.busca.toLowerCase();
-      itens = itens.filter((l) => l.destino.includes(termo) || l.descricao.toLowerCase().includes(bruto));
+      // sem ligar para acentos, maiúsculas nem a letra H (NATHALIA acha NATALIA)
+      const termo = semH(params.busca);
+      itens = itens.filter((l) => semH(l.destino).includes(termo) || semH(l.descricao).includes(termo));
     }
     if (params.categoria_id) {
       const cid = Number(params.categoria_id);
@@ -255,32 +256,64 @@ export function criarServidor(cofre, { getDocument } = {}) {
     const d = new Date(CONFIG.agora());
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   };
-  const previstoOut = (db, x, hoje) => ({
-    id: x.id, data: x.data, valor_centavos: x.valor_centavos, tipo: x.tipo, descricao: x.descricao, salario: !!x.salario,
-    conta_id: x.conta_id, conta: (obter(db, 'contas', x.conta_id) || {}).apelido || null, origem: x.origem, passado: x.data < hoje,
-  });
+  const previstoOut = (db, x, hoje, realizados) => {
+    const real = realizados.get(x.id);
+    return {
+      id: x.id, data: x.data, valor_centavos: x.valor_centavos, tipo: x.tipo, descricao: x.descricao, salario: !!x.salario,
+      conta_id: x.conta_id, conta: (obter(db, 'contas', x.conta_id) || {}).apelido || null, origem: x.origem, passado: x.data < hoje,
+      categoria_id: x.categoria_id ?? null, categoria: nomeCategoria(db, x.categoria_id),
+      pessoa_id: x.pessoa_id ?? null, pessoa: (obter(db, 'pessoas', x.pessoa_id) || {}).nome || null,
+      motivo: x.motivo ?? null, serie: x.serie ?? null,
+      realizado: !!real, realizado_em: real ? real.data : null,
+    };
+  };
   const dadosPrevisto = (db, json, x = {}) => {
     const descricao = mascarar(texto(json.descricao ?? x.descricao, 'Descrição'));
     const tipo = umDe(json.tipo ?? x.tipo, ['entrada', 'saida'], 'Tipo');
+    const motivo = 'motivo' in json ? texto(json.motivo, 'Motivo', { opcional: true }) : (x.motivo ?? null);
     return {
       data: dataIso(json.data ?? x.data), valor_centavos: inteiroPositivo(json.valor_centavos ?? x.valor_centavos, 'Valor'),
       tipo, descricao, salario: tipo === 'entrada' && ehSalario(null, descricao),
       conta_id: refId(db, 'contas', 'conta_id' in json ? json.conta_id : x.conta_id, 'Conta'),
+      categoria_id: refId(db, 'categorias', 'categoria_id' in json ? json.categoria_id : x.categoria_id, 'Categoria'),
+      pessoa_id: refId(db, 'pessoas', 'pessoa_id' in json ? json.pessoa_id : x.pessoa_id, 'Pessoa'),
+      motivo: motivo ? mascarar(motivo) : null,
     };
   };
+  const umPrevisto = (db, x) => previstoOut(db, x, hojeLocal(), previstosRealizados(db));
   rota('GET', '/api/previsao', ({ db }) => previsao(db, hojeLocal()));
   rota('GET', '/api/previstos', ({ db }) => {
     const hoje = hojeLocal();
-    return [...db.previstos].sort((a, b) => a.data.localeCompare(b.data) || a.id - b.id).map((x) => previstoOut(db, x, hoje));
+    const realizados = previstosRealizados(db);
+    return [...db.previstos].sort((a, b) => a.data.localeCompare(b.data) || a.id - b.id).map((x) => previstoOut(db, x, hoje, realizados));
   });
-  rota('POST', '/api/previstos', ({ db, json }) =>
-    previstoOut(db, inserir(db, 'previstos', { ...dadosPrevisto(db, json), origem: 'manual', importacao_id: null }), hojeLocal()));
+  // "repetir": quantos meses ao todo (1 = só este). Os repetidos ficam no mesmo dia de cada mês e formam uma série.
+  rota('POST', '/api/previstos', ({ db, json }) => {
+    const dados = dadosPrevisto(db, json);
+    const vezes = json.repetir === undefined || json.repetir === null ? 1 : Number(json.repetir);
+    if (!Number.isInteger(vezes) || vezes < 1 || vezes > MAX_REPETIR) throw erro(422, `Repetir: de 1 a ${MAX_REPETIR} meses.`);
+    const primeiro = inserir(db, 'previstos', { ...dados, serie: null, origem: 'manual', importacao_id: null });
+    if (vezes > 1) {
+      primeiro.serie = primeiro.id;
+      for (let i = 1; i < vezes; i++) {
+        inserir(db, 'previstos', { ...dados, data: somaMesesData(dados.data, i), serie: primeiro.id, origem: 'manual', importacao_id: null });
+      }
+    }
+    return umPrevisto(db, primeiro);
+  });
   rota('PATCH', '/api/previstos/:id', ({ db, json, p }) => {
     const x = pegar(db, 'previstos', p.id);
     Object.assign(x, dadosPrevisto(db, json, x), { origem: 'manual' });
-    return previstoOut(db, x, hojeLocal());
+    return umPrevisto(db, x);
   });
-  rota('DELETE', '/api/previstos/:id', ({ db, p }) => { pegar(db, 'previstos', p.id); remover(db, 'previstos', p.id); return { ok: true }; });
+  // ?seguintes=true apaga também os próximos da mesma série
+  rota('DELETE', '/api/previstos/:id', ({ db, p, params }) => {
+    const x = pegar(db, 'previstos', p.id);
+    const apagar = params.seguintes === 'true' && x.serie
+      ? db.previstos.filter((y) => y.serie === x.serie && (y.data > x.data || y.id === x.id)) : [x];
+    for (const y of apagar) remover(db, 'previstos', y.id);
+    return { ok: true, apagados: apagar.length };
+  });
   rota('POST', '/api/saldos', ({ db, json }) => {
     const conta = obter(db, 'contas', json.conta_id);
     if (!conta || conta.tipo !== 'conta') throw erro(422, 'Escolha uma conta corrente.');

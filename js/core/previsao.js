@@ -5,7 +5,7 @@
 // e o salário estimado pela média dos últimos meses (um no começo e outro no fim do mês).
 // Gastos do dia a dia que ainda não aconteceram NÃO entram: aparecem à parte como estimativa.
 import { obter } from './dados.js';
-import { normalizar } from './util.js';
+import { normalizar, semH } from './util.js';
 
 export const MESES_PREVISAO = 3;
 const JANELA_SALARIO_DIAS = 120;
@@ -157,6 +157,37 @@ export function saldosDosMeses(db, meses) {
   return meses.map((m) => ({ mes: m, ...out[m] }));
 }
 
+// ---- previsto que já aconteceu ----
+// Um previsto que você digitou (ex.: "Pix para Nathalia") é dado como realizado quando aparece no extrato
+// um lançamento do mesmo tipo, com valor igual (até 1% ou 2 centavos), até 10 dias de distância, na mesma
+// conta (se o previsto tiver conta) e com alguma palavra em comum na descrição (sem ligar para o "H":
+// NATHALIA = NATALIA). Assim ele sai da previsão e não é contado duas vezes.
+const PALAVRAS_VAZIAS = new Set(['PIX', 'PARA', 'ENVIADO', 'ENVIADA', 'RECEBIDO', 'RECEBIDA', 'TED', 'DOC', 'PAGTO',
+  'PAGAMENTO', 'TRANSF', 'TRANSFERENCIA', 'BOLETO', 'DEBITO', 'CREDITO', 'DAS', 'DOS', 'COM', 'MES']);
+const palavras = (s) => new Set(semH(s).split(/[^A-Z0-9]+/).filter((w) => w.length >= 3 && !PALAVRAS_VAZIAS.has(w)));
+const distanciaDias = (a, b) => Math.abs(dataUTC(a) - dataUTC(b)) / 86400000;
+
+/** Map id do previsto -> lançamento que o realizou (só previstos digitados). */
+export function previstosRealizados(db) {
+  const out = new Map();
+  const usados = new Set();
+  const manuais = db.previstos.filter((p) => p.origem === 'manual').sort((a, b) => a.data.localeCompare(b.data) || a.id - b.id);
+  for (const p of manuais) {
+    const pal = palavras(p.descricao);
+    if (!pal.size) continue;
+    const tol = Math.max(2, Math.round(p.valor_centavos / 100));
+    const candidatos = db.lancamentos.filter((l) => !usados.has(l.id) && l.tipo === p.tipo
+      && Math.abs(l.valor_centavos - p.valor_centavos) <= tol && distanciaDias(l.data, p.data) <= 10
+      && (!p.conta_id || l.conta_id === p.conta_id)
+      && [...palavras(`${l.descricao} ${l.destino || ''}`)].some((w) => pal.has(w)));
+    if (!candidatos.length) continue;
+    candidatos.sort((a, b) => distanciaDias(a.data, p.data) - distanciaDias(b.data, p.data) || a.id - b.id);
+    usados.add(candidatos[0].id);
+    out.set(p.id, candidatos[0]);
+  }
+  return out;
+}
+
 export function previsao(db, hoje) {
   const saldos = saldosAtuais(db);
   const conhecido = saldos.length > 0;
@@ -166,7 +197,9 @@ export function previsao(db, hoje) {
   const fimHorizonte = `${meses.at(-1)}-${String(diasNoMes(meses.at(-1))).padStart(2, '0')}`;
   const nomeConta = (id) => { const c = obter(db, 'contas', id); return c ? c.apelido : null; };
 
-  const itens = db.previstos.filter((p) => p.data >= base && p.data <= fimHorizonte).map((p) => ({
+  const realizados = previstosRealizados(db);
+  const pendentes = db.previstos.filter((p) => !realizados.has(p.id));
+  const itens = pendentes.filter((p) => p.data >= base && p.data <= fimHorizonte).map((p) => ({
     id: p.id, data: p.data, descricao: p.descricao, valor_centavos: p.valor_centavos, tipo: p.tipo,
     origem: p.origem, conta_id: p.conta_id, conta: nomeConta(p.conta_id), salario: !!p.salario,
   }));
@@ -211,7 +244,7 @@ export function previsao(db, hoje) {
 
   const cartoes = db.contas.filter((c) => c.ativo && c.tipo === 'cartao').map((c) => ({
     conta_id: c.id, conta: c.apelido,
-    a_pagar: db.previstos.filter((p) => p.conta_id === c.id && p.tipo === 'saida' && p.data >= base)
+    a_pagar: pendentes.filter((p) => p.conta_id === c.id && p.tipo === 'saida' && p.data >= base)
       .reduce((a, p) => a + p.valor_centavos, 0),
   }));
   return {

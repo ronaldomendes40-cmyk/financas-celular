@@ -1,6 +1,6 @@
 // Previsão: parte do saldo da conta, soma o que já se sabe que vai entrar/sair (futuros do extrato,
 // faturas e previstos que você informou, salário estimado) e mostra como cada mês termina.
-import { api } from '../api.js';
+import { api, cadastros } from '../api.js';
 import { abrirSheet, carregando, confirmar, dataBr, erroBox, fecharSheet, h, hojeIso, lerValor, mesNome, moeda, pedir, toast } from '../ui.js';
 
 const ORIGEM = { extrato: 'do extrato', manual: 'você informou', media: 'estimado' };
@@ -10,21 +10,26 @@ export async function viewPrevisao(main) {
   const corpo = h('div', {}, carregando());
   main.append(h('a', { class: 'btn link', href: '#/' }, '‹ Início'), corpo);
   const desenhar = async () => {
-    let p, previstos, contas;
+    let p, previstos, cad;
     try {
-      [p, previstos, contas] = await Promise.all([api('/api/previsao'), api('/api/previstos'), api('/api/contas')]);
+      [p, previstos, cad] = await Promise.all([api('/api/previsao'), api('/api/previstos'), cadastros()]);
     } catch (e) { corpo.replaceChildren(erroBox(e)); return; }
-    const ativas = contas.filter((c) => c.ativo !== false);
-    const ctx = { contas: ativas, desenhar };
-    const passados = previstos.filter((x) => x.passado);
+    const ativas = cad.contas.filter((c) => c.ativo !== false);
+    const porId = new Map(previstos.map((x) => [x.id, x]));
+    const ctx = { contas: ativas, categorias: cad.categorias, pessoas: cad.pessoas, porId, desenhar };
+    const realizados = previstos.filter((x) => x.realizado);
+    const passados = previstos.filter((x) => x.passado && !x.realizado);
     corpo.replaceChildren(...[
       pontoDePartida(p, ctx),
       ...p.meses.map((m, i) => cardMes(m, i === 0 ? p : null, ctx)),
       h('div', { class: 'botoes' },
         h('button', { class: 'btn primario', type: 'button', onclick: () => editarPrevisto(null, ctx) }, '+ Adicionar previsto')),
+      realizados.length ? h('section', { class: 'card' }, h('h2', {}, 'Previstos que já aconteceram'),
+        h('p', { class: 'sec pequeno' }, 'Já apareceram no extrato (mesmo valor e nome parecido), por isso saíram da previsão e não contam duas vezes.'),
+        h('ul', { class: 'lista' }, realizados.map((x) => itemPrevisto(x, ctx)))) : null,
       passados.length ? h('section', { class: 'card' }, h('h2', {}, 'Previstos com data que já passou'),
-        h('p', { class: 'sec pequeno' }, 'Não entram mais na conta. Se já aconteceram, pode apagar.'),
-        h('ul', { class: 'lista' }, passados.map((x) => itemPrevisto({ ...x, valor_centavos: x.valor_centavos }, ctx)))) : null,
+        h('p', { class: 'sec pequeno' }, 'Não entram mais na conta e ainda não apareceram no extrato. Se já aconteceram, pode apagar.'),
+        h('ul', { class: 'lista' }, passados.map((x) => itemPrevisto(x, ctx)))) : null,
       comoCalcula(p),
     ].filter(Boolean));
   };
@@ -74,13 +79,16 @@ function cardMes(m, primeiro, ctx) {
         h('b', { class: `num ${cls(m.fim)}` }, moeda(m.fim)), '.') : null));
 }
 
-function itemPrevisto(it, ctx) {
+function itemPrevisto(item, ctx) {
+  const it = (item.id && ctx.porId.get(item.id)) || item; // com categoria, pessoa e motivo
   const sinal = it.tipo === 'entrada' ? '+' : '−';
+  const classif = [it.categoria, it.pessoa, it.motivo].filter(Boolean).join(' · ');
   const conteudo = [
     h('div', { class: 'cresce' },
       h('div', { class: 'desc' }, it.descricao),
+      classif ? h('div', { class: 'sec pequeno' }, classif) : null,
       h('div', { class: 'sec pequeno' }, [dataBr(it.data), it.conta].filter(Boolean).join(' · '),
-        h('span', { class: 'etiqueta' }, ORIGEM[it.origem] || it.origem))),
+        h('span', { class: 'etiqueta' }, it.realizado ? `já saiu no extrato em ${dataBr(it.realizado_em)}` : (ORIGEM[it.origem] || it.origem)))),
     h('span', { class: `num ${it.tipo === 'entrada' ? 'entrada-tx' : ''}` }, `${sinal} ${moeda(it.valor_centavos)}`)];
   if (!it.id) return h('li', { class: 'linha item' }, ...conteudo); // estimado: não editável
   return h('li', {}, h('button', { class: 'item', type: 'button', onclick: () => opcoesPrevisto(it, ctx) }, ...conteudo));
@@ -90,16 +98,25 @@ function opcoesPrevisto(it, ctx) {
   abrirSheet(it.descricao, h('div', {},
     h('p', {}, `${dataBr(it.data)} · ${it.tipo === 'entrada' ? 'entrada' : 'saída'} de ${moeda(it.valor_centavos)}`),
     it.origem === 'extrato' ? h('p', { class: 'sec pequeno' }, 'Veio do extrato. Ao importar um extrato mais novo, os futuros dele substituem estes.') : null,
+    it.realizado ? h('p', { class: 'sec pequeno' }, `Já apareceu no extrato em ${dataBr(it.realizado_em)}, por isso não entra mais na previsão.`) : null,
     h('div', { class: 'botoes' },
       h('button', { class: 'btn', type: 'button', onclick: () => { fecharSheet(); editarPrevisto(it, ctx); } }, 'Editar'),
       h('button', {
         class: 'btn perigo', type: 'button',
         onclick: async () => {
           fecharSheet();
-          if (!await confirmar('Apagar previsto?', `"${it.descricao}" sai da previsão.`, 'Apagar')) return;
+          if (!await confirmar('Apagar previsto?', `"${it.descricao}" de ${dataBr(it.data)} sai da previsão.`, 'Apagar')) return;
           await tentar(() => api(`/api/previstos/${it.id}`, { method: 'DELETE' }), ctx, 'Previsto apagado.');
         },
-      }, 'Apagar'))));
+      }, it.serie ? 'Apagar só este' : 'Apagar'),
+      it.serie ? h('button', {
+        class: 'btn perigo', type: 'button',
+        onclick: async () => {
+          fecharSheet();
+          if (!await confirmar('Apagar este e os próximos?', `"${it.descricao}" sai da previsão a partir de ${dataBr(it.data)}.`, 'Apagar')) return;
+          await tentar(() => api(`/api/previstos/${it.id}`, { method: 'DELETE', params: { seguintes: 'true' } }), ctx, 'Previstos apagados.');
+        },
+      }, 'Apagar este e os próximos') : null)));
 }
 
 async function tentar(fn, ctx, msg) {
@@ -108,6 +125,18 @@ async function tentar(fn, ctx, msg) {
 }
 
 const opcoesContas = (contas) => [['', '(nenhuma)'], ...contas.map((c) => [String(c.id), c.apelido])];
+const opcoesPessoas = (pessoas, valor) => [['', '(ninguém)'],
+  ...pessoas.filter((p) => p.ativo || p.id === valor).map((p) => [String(p.id), p.nome])];
+function opcoesCategorias(categorias, valor) {
+  const usaveis = categorias.filter((c) => c.ativo || c.id === valor);
+  const out = [['', '(nenhuma)']];
+  for (const pai of usaveis.filter((c) => !c.parent_id)) {
+    out.push([String(pai.id), pai.nome]);
+    for (const f of usaveis.filter((c) => c.parent_id === pai.id)) out.push([String(f.id), `${pai.nome} › ${f.nome}`]);
+  }
+  return out;
+}
+const OPCOES_REPETIR = [['1', 'Não, só esta vez'], ...[2, 3, 6, 12, 24].map((n) => [String(n), `Sim, ${n} meses ao todo`])];
 const valorTexto = (c) => (c ? (c / 100).toFixed(2).replace('.', ',') : '');
 
 async function editarPrevisto(it, ctx) {
@@ -117,9 +146,18 @@ async function editarPrevisto(it, ctx) {
     { nome: 'valor', rotulo: 'Valor (R$)', tipo: 'text', valor: it ? valorTexto(it.valor_centavos) : '' },
     { nome: 'data', rotulo: 'Data', tipo: 'date', valor: it ? it.data : hojeIso() },
     { nome: 'conta_id', rotulo: 'Conta ou cartão (opcional)', opcoes: opcoesContas(ctx.contas), valor: it && it.conta_id ? String(it.conta_id) : '' },
-  ]);
+    { nome: 'categoria_id', rotulo: 'Categoria (opcional)', opcoes: opcoesCategorias(ctx.categorias, it && it.categoria_id), valor: it && it.categoria_id ? String(it.categoria_id) : '' },
+    { nome: 'pessoa_id', rotulo: 'Responsável (opcional)', opcoes: opcoesPessoas(ctx.pessoas, it && it.pessoa_id), valor: it && it.pessoa_id ? String(it.pessoa_id) : '' },
+    { nome: 'motivo', rotulo: 'Motivo (opcional)', valor: it ? it.motivo || '' : '', obrigatorio: false },
+    it ? null : { nome: 'repetir', rotulo: 'Repetir todo mês, no mesmo dia?', opcoes: OPCOES_REPETIR, valor: '1' },
+  ].filter(Boolean));
   if (!r) return;
-  const json = { tipo: r.tipo, descricao: r.descricao, valor_centavos: lerValor(r.valor), data: r.data, conta_id: r.conta_id ? Number(r.conta_id) : null };
+  const num = (v) => (v ? Number(v) : null);
+  const json = {
+    tipo: r.tipo, descricao: r.descricao, valor_centavos: lerValor(r.valor), data: r.data, conta_id: num(r.conta_id),
+    categoria_id: num(r.categoria_id), pessoa_id: num(r.pessoa_id), motivo: r.motivo || null,
+  };
+  if (!it) json.repetir = Number(r.repetir || 1);
   await tentar(() => api(it ? `/api/previstos/${it.id}` : '/api/previstos', { method: it ? 'PATCH' : 'POST', json }), ctx, 'Previsão atualizada.');
 }
 
