@@ -286,3 +286,16 @@ button.kpi { text-align: left; cursor: pointer; }
 .tabela-saldos td { text-align: right; padding: 6px 0; border-top: 1px solid var(--borda); }
 .tabela-saldos .neg { color: var(--perigo); }
 .tabela-saldos .pos { color: var(--ok); }
+
+/* Conta corrente mês a mês (Início) */
+.mes-conta { border-top: 1px solid var(--borda); padding: 10px 0 4px; }
+.mes-conta h3 { margin: 0; font-size: 1rem; }
+.mes-conta .lc { display: flex; align-items: baseline; gap: 8px; padding: 3px 0; }
+.mes-conta .lc.forte { border-top: 1px dashed var(--borda); margin-top: 2px; padding-top: 6px; font-weight: 600; }
+.mes-conta .lc b { white-space: nowrap; font-weight: 500; }
+.mes-conta .lc.forte b { font-weight: 700; }
+.mes-conta .neg { color: var(--perigo); }
+.mes-conta .pos { color: var(--ok); }
+.mes-conta p { margin: 4px 0 6px; }
+.mes-conta.atual { background: var(--surface-2); border-radius: 10px; padding: 10px; margin: 6px -4px; border-top: 0; }
+.mes-conta.futuro h3 { color: var(--text-secondary); }

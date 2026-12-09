@@ -24,9 +24,11 @@ export async function viewDashboard(main) {
     corpo.replaceChildren(...[
       p ? situacaoHoje(p) : null,
       resultadoDoMes(d),
-      h('section', { class: 'card' }, h('h2', {}, 'Últimos 6 meses'),
+      contaMesAMes(d.historico, p),
+      h('section', { class: 'card' }, h('h2', {}, 'Gastos dos últimos 6 meses'),
         colunasMeses(d.historico, { selecionado: mesSel, aoClicar: (m) => { if (m !== mesSel) mudarMes(m); } }),
-        saldoAcumulado(d.historico)),
+        h('p', { class: 'sec pequeno' }, 'Aqui contam os gastos por data da compra (cartão incluído), sem pagamento de fatura. ',
+          'O que de fato aconteceu com o dinheiro da conta está em "Conta corrente mês a mês".')),
       h('section', { class: 'card' }, h('h2', {}, 'Quanto cada um gastou'),
         barrasRanking(d.por_pessoa, { vazio: 'Sem gastos neste mês.', aoClicar: (f) => detalhe(f, 'pessoa', desenhar) })),
       h('section', { class: 'card' }, h('h2', {}, 'Com o que foi gasto'),
@@ -74,30 +76,85 @@ function situacaoHoje(p) {
     verPrevisao);
 }
 
-/** Saldo da conta corrente no fim de cada mês e o pior momento do mês: o negativo que passa de um mês para o outro. */
-function saldoAcumulado(historico) {
-  const linhas = historico.filter((m) => m.saldo_fim !== null || m.menor_saldo !== null);
-  if (!linhas.length) {
-    return h('p', { class: 'sec pequeno' }, 'Importe os extratos da conta corrente (PDF) para ver o saldo no fim de cada mês.');
+/**
+ * Conta corrente mês a mês, como um extrato resumido: começou + entrou (salário) - saiu (faturas e contas) =
+ * terminou. Meses passados (do extrato), o mês de hoje (até agora + o que ainda vai acontecer) e os próximos
+ * (previsão com o gasto médio). O que termina um mês é o que começa o seguinte: é assim que o negativo se acumula.
+ */
+function contaMesAMes(historico, p) {
+  const atual = p && p.conhecido ? p.meses[0] : null;
+  const passados = historico.filter((m) => (!atual || m.mes < atual.mes)
+    && (m.conta.saldo_fim !== null || m.conta.entrou || m.conta.saiu));
+  const blocos = passados.map(blocoPassado);
+  if (atual) {
+    const h0 = historico.find((m) => m.mes === atual.mes);
+    blocos.push(blocoAtual(h0 ? h0.conta : null, atual, p));
+    for (const m of p.meses.slice(1)) if (m.fim_com_media !== null) blocos.push(blocoFuturo(m));
   }
-  const cls = (v) => (v === null ? 'sec' : v < 0 ? 'neg' : 'pos');
-  const val = (v, sinal = false) => h('td', { class: `num ${cls(v)}` }, v === null ? '—' : `${sinal && v > 0 ? '+' : ''}${moeda(v)}`);
-  // quanto o saldo mudou no mês: o que de fato sobrou ou faltou na conta (já com as faturas pagas)
-  const variacao = (m) => {
-    const i = historico.indexOf(m);
-    const ant = i > 0 ? historico[i - 1].saldo_fim : null;
-    return m.saldo_fim !== null && ant !== null ? m.saldo_fim - ant : null;
-  };
-  return h('div', {},
-    h('h3', { class: 'sec' }, 'Saldo da conta corrente'),
-    h('table', { class: 'tabela-saldos' },
-      h('thead', {}, h('tr', {}, h('th', {}, 'Mês'), h('th', {}, 'No fim'), h('th', {}, 'Mudou'), h('th', {}, 'Pior momento'))),
-      h('tbody', {}, linhas.map((m) => h('tr', {}, h('td', {}, mesNome(m.mes).split(' ')[0].slice(0, 3)),
-        val(m.saldo_fim), val(variacao(m), true), val(m.menor_saldo))))),
-    h('p', { class: 'sec pequeno' },
-      'O saldo passa de um mês para o outro: é aqui que o negativo se acumula. "Mudou" é quanto o saldo subiu ou caiu ',
-      'no mês, já com as faturas de cartão pagas. "Pior momento" é o menor saldo do mês (normalmente logo depois de pagar ',
-      'a fatura). Se o gráfico acima mostra que sobrou, mas o saldo caiu, faltam importar as faturas do cartão daquele mês.'));
+  if (!blocos.length) {
+    return h('section', { class: 'card' }, h('h2', {}, 'Conta corrente mês a mês'),
+      h('p', { class: 'sec' }, 'Importe os extratos da conta corrente (PDF) para ver, mês a mês, quanto entrou, quanto saiu e como o saldo terminou.'));
+  }
+  return h('section', { class: 'card' }, h('h2', {}, 'Conta corrente mês a mês'),
+    h('p', { class: 'sec pequeno' }, 'Começou + entrou − saiu = terminou. O que um mês termina é o que o próximo começa: ',
+      'quando sai mais do que entra, o negativo passa para o mês seguinte e vai se acumulando.'),
+    ...blocos);
+}
+
+const sinalCls = (v) => (v === null || v === undefined ? '' : v < 0 ? 'neg' : 'pos');
+function linhaConta(rotulo, valor, { sub = null, forte = false, cor = false } = {}) {
+  return h('div', { class: `lc${forte ? ' forte' : ''}` },
+    h('span', { class: 'cresce' }, rotulo, sub ? h('span', { class: 'sec pequeno bloco-sub' }, sub) : null),
+    h('b', { class: `num ${cor ? sinalCls(valor) : ''}` }, valor === null || valor === undefined ? '—' : moeda(valor)));
+}
+function cabecalho(mes, etiqueta) {
+  return h('div', { class: 'linha entre' }, h('h3', {}, mesNome(mes)), h('span', { class: 'etiqueta' }, etiqueta));
+}
+const outras = (total, parte) => (total - parte > 0 ? ` · outras ${moeda(total - parte)}` : '');
+
+function blocoPassado(m) {
+  const c = m.conta;
+  const mudou = c.saldo_inicio !== null && c.saldo_fim !== null ? c.saldo_fim - c.saldo_inicio : null;
+  return h('div', { class: 'mes-conta' },
+    cabecalho(m.mes, c.completo ? 'fechado' : 'extrato parcial'),
+    linhaConta('Começou com', c.saldo_inicio, { cor: true }),
+    linhaConta('+ Entrou', c.entrou, { sub: `salário ${moeda(c.salario)}${outras(c.entrou, c.salario)}` }),
+    linhaConta('− Saiu', c.saiu, { sub: `faturas do cartão ${moeda(c.faturas)}${c.saiu - c.faturas > 0 ? ` · contas, PIX e débitos ${moeda(c.saiu - c.faturas)}` : ''}` }),
+    linhaConta('= Terminou com', c.saldo_fim, { forte: true, cor: true }),
+    h('p', { class: 'pequeno' },
+      mudou !== null ? h('span', { class: sinalCls(mudou) }, mudou >= 0 ? `Sobrou ${moeda(mudou)} no mês` : `Faltou ${moeda(-mudou)} no mês`) : null,
+      c.menor_saldo !== null ? h('span', { class: 'sec' }, `${mudou !== null ? ' · ' : ''}pior momento ${moeda(c.menor_saldo)}`) : null,
+      c.completo ? null : h('span', { class: 'sec' }, ' · o extrato começa no meio deste mês')));
+}
+
+function blocoAtual(c, m, p) {
+  // movimentos entre o último extrato importado e o saldo de hoje (ainda não importados)
+  const falta = c && c.saldo_inicio !== null ? p.saldo_total - (c.saldo_inicio + c.entrou - c.saiu) : 0;
+  return h('div', { class: 'mes-conta atual' },
+    cabecalho(m.mes, 'este mês'),
+    linhaConta('Começou com', c ? c.saldo_inicio : null, { cor: true }),
+    c ? linhaConta('+ Entrou até agora', c.entrou, { sub: `salário ${moeda(c.salario)}${outras(c.entrou, c.salario)}` }) : null,
+    c ? linhaConta('− Saiu até agora', c.saiu, { sub: c.faturas ? `faturas do cartão ${moeda(c.faturas)}` : null }) : null,
+    linhaConta(`Saldo hoje (${dataBr(p.base)})`, p.saldo_total, { forte: true, cor: true }),
+    Math.abs(falta) >= 100 ? h('p', { class: 'sec pequeno' },
+      `Inclui ${moeda(Math.abs(falta))} que ${falta < 0 ? 'saíram' : 'entraram'} depois do último extrato importado. Importe o extrato mais novo para ver o detalhe.`) : null,
+    linhaConta('+ Ainda vai entrar', m.entradas, { sub: m.salario ? `salário ${moeda(m.salario)}${outras(m.entradas, m.salario)}` : null }),
+    linhaConta('− Ainda vai sair (estimado)', m.gasto_estimado, { sub: 'pelo gasto médio da conta, com as faturas' }),
+    linhaConta('= Deve terminar com', m.fim_com_media, { forte: true, cor: true }));
+}
+
+function blocoFuturo(m) {
+  const mudou = m.fim_com_media - m.inicio_com_media;
+  return h('div', { class: 'mes-conta futuro' },
+    cabecalho(m.mes, 'previsão'),
+    linhaConta('Começa com', m.inicio_com_media, { cor: true }),
+    linhaConta('+ Vai entrar', m.entradas, { sub: m.salario ? `salário ${moeda(m.salario)}${outras(m.entradas, m.salario)}` : null }),
+    linhaConta('− Vai sair (estimado)', m.gasto_estimado, {
+      sub: m.saidas >= m.gasto_estimado ? 'faturas e contas já previstas'
+        : m.saidas ? `gasto médio da conta, com as faturas (já previsto: ${moeda(m.saidas)})` : 'gasto médio da conta, com as faturas',
+    }),
+    linhaConta('= Deve terminar com', m.fim_com_media, { forte: true, cor: true }),
+    h('p', { class: `pequeno ${sinalCls(mudou)}` }, mudou >= 0 ? `Deve sobrar ${moeda(mudou)} no mês` : `Deve faltar ${moeda(-mudou)} no mês`));
 }
 
 function resultadoDoMes(d) {
@@ -115,7 +172,7 @@ function resultadoDoMes(d) {
       h('span', {}, 'Saiu'), barra(d.saidas, 'var(--series-2)'), h('b', { class: 'num' }, moeda(d.saidas))),
     h('p', { class: 'sec pequeno' }, `Salário ${moeda(d.salario)} · outras entradas ${moeda(d.entradas - d.salario)}`),
     h('p', { class: 'sec pequeno' }, 'Este é só o resultado do mês (entrou menos saiu; compras do cartão na data da compra). ',
-      'O negativo que vem dos meses anteriores está no saldo da conta, em "Últimos 6 meses".'),
+      'O negativo que vem dos meses anteriores está em "Conta corrente mês a mês".'),
     d.pendentes ? h('button', { class: 'aviso-pend', type: 'button', onclick: () => { location.hash = `#/lancamentos?pendentes=1&mes=${d.mes}`; } },
       `${d.pendentes} lançamento(s) sem categoria ou pessoa. Toque para classificar: os números ficam mais certos.`) : null);
 }

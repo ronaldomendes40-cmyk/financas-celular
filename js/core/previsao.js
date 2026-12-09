@@ -107,7 +107,8 @@ export function mediaGastosConta(db, mes) {
  * meses que terminam depois do 1º lançamento da conta e antes do saldo mais recente dela; os outros ficam null.
  */
 export function saldosDosMeses(db, meses) {
-  const out = Object.fromEntries(meses.map((m) => [m, { saldo_fim: null, menor_saldo: null }]));
+  const vazio = () => ({ saldo_inicio: null, saldo_fim: null, menor_saldo: null, entrou: 0, salario: 0, saiu: 0, faturas: 0, completo: true });
+  const out = Object.fromEntries(meses.map((m) => [m, vazio()]));
   const prioridade = { saldo_dia: 2, extrato: 1 };
   for (const c of db.contas.filter((x) => x.tipo === 'conta')) {
     const ancora = db.saldos.filter((x) => x.conta_id === c.id)
@@ -128,10 +129,23 @@ export function saldosDosMeses(db, meses) {
       }
       return v;
     };
+    const coberto = (d) => d >= primeiro && (d < ancora.data || d < ultimoSaldo);
     for (const m of meses) {
       const fim = fimDoMes(m);
-      if (fim >= primeiro && (fim < ancora.data || fim < ultimoSaldo)) {
-        out[m].saldo_fim = (out[m].saldo_fim || 0) + saldoEm(fim);
+      const fimAnterior = fimDoMes(somaMeses(m, -1));
+      if (coberto(fim)) out[m].saldo_fim = (out[m].saldo_fim || 0) + saldoEm(fim);
+      if (coberto(fimAnterior)) out[m].saldo_inicio = (out[m].saldo_inicio || 0) + saldoEm(fimAnterior);
+      else if (primeiro.slice(0, 7) === m) out[m].completo = false; // extrato começa no meio do mês
+      // o que entrou e saiu da conta no mês (tudo: começou + entrou - saiu = terminou)
+      for (const l of ls) {
+        if (l.data.slice(0, 7) !== m) continue;
+        if (l.tipo === 'entrada') {
+          out[m].entrou += l.valor_centavos;
+          if (raizNome(db, l.categoria_id) === 'Salário') out[m].salario += l.valor_centavos;
+        } else {
+          out[m].saiu += l.valor_centavos;
+          if (PADRAO_FATURA.test(normalizar(`${l.tipo_transacao || ''} ${l.descricao}`))) out[m].faturas += l.valor_centavos;
+        }
       }
       const dias = [...porDia.keys()].filter((d) => d.slice(0, 7) === m && d <= (ultimoSaldo > ancora.data ? ultimoSaldo : ancora.data));
       if (dias.length) {
@@ -190,6 +204,7 @@ export function previsao(db, hoje) {
     if (gasto !== null) comMedia += entradas - gasto;
     return {
       mes, inicio, entradas, saidas, fim: saldo, gasto_estimado: gasto,
+      salario: its.filter((i) => i.tipo === 'entrada' && i.salario).reduce((a, i) => a + i.valor_centavos, 0),
       inicio_com_media: inicioComMedia, fim_com_media: gasto === null ? null : comMedia, itens: its,
     };
   });

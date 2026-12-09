@@ -69,7 +69,7 @@ function historico(db, mes) {
     t[l.tipo === 'entrada' ? 'entradas' : 'saidas'] += l.valor_centavos;
   }
   const saldos = saldosDosMeses(db, meses);
-  return meses.map((x, i) => ({ ...tot[x], saldo_fim: saldos[i].saldo_fim, menor_saldo: saldos[i].menor_saldo }));
+  return meses.map((x, i) => ({ ...tot[x], conta: saldos[i], saldo_fim: saldos[i].saldo_fim, menor_saldo: saldos[i].menor_saldo }));
 }
 
 export function resumo(db, mes) {
