@@ -44,7 +44,7 @@ export const PADROES_TRANSFERENCIA = [
   /\bFATURA\b/, /\bPAGAMENTO RECEBIDO\b/, /\bPAGTO FATURA\b/, /\bITAU (VISA|MASTER|MC)\b/, /\bRESGATE\b/, /\bAPLICACAO\b/,
 ];
 
-export const VERSAO_BANCO = 3;
+export const VERSAO_BANCO = 4;
 // saldos: {conta_id, data, valor_centavos COM sinal, origem}; previstos: lançamentos futuros conhecidos.
 const TABELAS = ['pessoas', 'categorias', 'contas', 'lancamentos', 'regras', 'lotes', 'importacoes', 'saldos', 'previstos'];
 
@@ -85,8 +85,12 @@ export function categoriaTransferencia(db) {
   return db.categorias.find((c) => c.ignorar_dashboard && c.ativo) || null;
 }
 
-/** Pendente = sem categoria, ou sem pessoa (exceto transferência, que não tem dono). */
+/**
+ * Pendente = sem categoria, ou sem pessoa (exceto transferência, que não tem dono).
+ * Parcela futura criada pelo app não conta: ela recebe a classificação quando você classifica a compra.
+ */
 export function estaPendente(db, l) {
+  if (l.origem === 'parcela') return false; // parcela futura criada pelo app: segue a classificação da compra
   if (!l.categoria_id) return true;
   const c = obter(db, 'categorias', l.categoria_id);
   return !l.pessoa_id && !(c && c.ignorar_dashboard);
@@ -118,6 +122,7 @@ export function categoriaEntrada(db, nome) {
 
 /**
  * Atualiza bancos antigos (já gravados no celular ou vindos de backup). Idempotente.
+ * v4: parcelas futuras das compras parceladas já importadas.
  * v3: tabelas saldos e previstos.
  * v2: novas categorias de entrada (Salário com subcategorias, Viagens (empresa), PIX recebido...),
  * "Reembolso" vira "Estornos e reembolsos", destino do salário separado do PIX e
@@ -127,6 +132,7 @@ export function migrar(db, opts = {}) {
   if ((db.versao || 1) < 2) migrarV2(db, opts);
   // v3: saldo da conta e previstos (Previsão)
   for (const t of TABELAS) if (!db[t]) db[t] = [];
+  if ((db.versao || 1) < 4 && opts.gerarParcelas) opts.gerarParcelas(db);
   db.versao = Math.max(db.versao, VERSAO_BANCO);
   return db;
 }

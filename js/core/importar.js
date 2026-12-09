@@ -6,6 +6,7 @@ import { lerCsv } from './importers/csv.js';
 import { lerOfx } from './importers/ofx.js';
 import { lerPdf } from './importers/pdf.js';
 import { mascarar } from './masking.js';
+import { gerarParcelasFuturas, parcelaJaCriada } from './parcelas.js';
 import { ehSalario } from './previsao.js';
 import { classificarNovo } from './regras.js';
 import { agoraIso, ErroImportacao, normalizar } from './util.js';
@@ -75,12 +76,15 @@ export async function importar(db, bytes, nomeArquivo, contaId, mapeamento, getD
   });
   let porRegra = 0, pendentes = 0, novos = 0;
   const outroFormato = mesmoLancamentoEmOutroFormato(db, conta.id, formato);
+  const jaCriada = parcelaJaCriada(db, conta.id);
+  const inseridos = [];
   resultado.transacoes.forEach((t, i) => {
     const chave = ks[i];
     if (existentes.has(chave)) return; // já existe: NÃO mexe em nada
+    const desc = mascarar(t.descricao).slice(0, 300);
+    if (jaCriada(t, desc)) return;     // parcela que o app já tinha criado a partir da fatura anterior
     if (outroFormato(t)) return;       // mesma data e valor já vieram por outro arquivo (ex.: CSV e depois o PDF da fatura)
     existentes.add(chave);
-    const desc = mascarar(t.descricao).slice(0, 300);
     const l = inserir(db, 'lancamentos', {
       data: t.data, valor_centavos: Math.abs(t.valor), tipo: t.valor > 0 ? 'entrada' : 'saida',
       descricao: desc, tipo_transacao: mascarar(t.tipoTransacao) || null, destino: destinoLancamento(desc, t.data, t.tipoTransacao),
@@ -89,8 +93,12 @@ export async function importar(db, bytes, nomeArquivo, contaId, mapeamento, getD
     });
     if (classificarNovo(db, l)) porRegra++;
     if (estaPendente(db, l)) pendentes++;
+    inseridos.push(l);
     novos++;
   });
+  // Compra parcelada ("LOJA 05/10"): cria as parcelas dos próximos meses, com a mesma classificação.
+  let parcelasFuturas = 0;
+  for (const l of inseridos) parcelasFuturas += gerarParcelasFuturas(db, l, imp.id);
   imp.novos = novos;
   imp.existentes = imp.lidos - novos;
   const avisos = [...resultado.avisos];
@@ -98,7 +106,7 @@ export async function importar(db, bytes, nomeArquivo, contaId, mapeamento, getD
   const doArquivo = guardarPrevistosDoArquivo(db, conta, resultado, imp.id, avisos);
   const previstos = doExtrato + doArquivo;
   return {
-    saldo, previstos,
+    saldo, previstos, parcelas_futuras: parcelasFuturas,
     importacao_id: imp.id, formato, conta: conta.apelido, lidos: imp.lidos, existentes: imp.existentes,
     novos, classificados_por_regra: porRegra, pendentes, ignorados: resultado.ignorados, avisos,
   };
@@ -136,7 +144,7 @@ function guardarSaldoEFuturos(db, conta, resultado, importacaoId) {
 export function mesmoLancamentoEmOutroFormato(db, contaId, formato) {
   const disponiveis = new Map();
   for (const l of db.lancamentos) {
-    if (l.conta_id !== contaId || l.origem === formato || l.origem === 'manual') continue;
+    if (l.conta_id !== contaId || [formato, 'manual', 'parcela'].includes(l.origem)) continue;
     const k = `${l.data}|${l.tipo === 'entrada' ? l.valor_centavos : -l.valor_centavos}`;
     disponiveis.set(k, (disponiveis.get(k) || 0) + 1);
   }

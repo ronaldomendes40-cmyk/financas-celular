@@ -2,6 +2,8 @@
 import { api, cadastros } from '../api.js';
 import { abrirSheet, confirmar, dataBr, fecharSheet, h, lerValor, moeda, toast } from '../ui.js';
 
+const origemTexto = (o) => (o === 'manual' ? 'manual' : o === 'parcela' ? 'parcela futura (criada pelo app)' : `importado (${o.toUpperCase()})`);
+
 export function selectCategoria(categorias, tipo, valor) {
   const ativas = categorias.filter((c) => c.ativo && (c.tipo === tipo || c.tipo === 'ambos'));
   const pais = ativas.filter((c) => !c.parent_id);
@@ -65,11 +67,12 @@ export async function abrirEditor(l, aoMudar) {
       try {
         const r = await api(`/api/lancamentos/${l.id}`, { method: 'PATCH', json: corpo });
         aoMudar && aoMudar();
+        if (r.parcelas > 0) toast(`Salvo. As ${r.parcelas} parcela(s) futura(s) desta compra também foram classificadas.`);
         if (r.similares > 0) {
           oferecerAplicar(r.lancamento, r.similares, aoMudar);
         } else {
           fecharSheet();
-          toast('Lançamento salvo.');
+          if (!r.parcelas) toast('Lançamento salvo.');
         }
       } catch (err) { msg.textContent = err.message; }
     },
@@ -78,7 +81,7 @@ export async function abrirEditor(l, aoMudar) {
     h('div', { class: 'linha entre' },
       h('strong', { class: 'cresce' }, l.descricao),
       h('span', { class: `num ${l.tipo === 'entrada' ? 'entrada-tx' : ''}` }, `${l.tipo === 'entrada' ? '+' : '−'} ${moeda(l.valor_centavos)}`)),
-    h('div', { class: 'sec pequeno' }, [dataBr(l.data), l.tipo_transacao, l.conta, l.origem !== 'manual' ? `importado (${l.origem.toUpperCase()})` : 'manual'].filter(Boolean).join(' · '))),
+    h('div', { class: 'sec pequeno' }, [dataBr(l.data), l.tipo_transacao, l.conta, origemTexto(l.origem)].filter(Boolean).join(' · '))),
   ...blocoManual,
   h('label', { class: 'campo' }, 'Categoria', catSel),
   h('label', { class: 'campo' }, 'Pessoa', pessoaSel),
@@ -90,7 +93,8 @@ export async function abrirEditor(l, aoMudar) {
     class: 'btn link perigo', type: 'button',
     onclick: async () => {
       const ok = await confirmar('Excluir lançamento?', manual ? 'Esta ação não pode ser desfeita.'
-        : 'Lançamento importado: se importar o mesmo extrato de novo, ele volta como pendente.', 'Excluir');
+        : l.origem === 'parcela' ? 'Parcela futura criada pelo app. Quando a fatura deste mês for importada, a parcela entra de novo, vinda da fatura.'
+          : 'Lançamento importado: se importar o mesmo extrato de novo, ele volta como pendente.', 'Excluir');
       if (!ok) return;
       await api(`/api/lancamentos/${l.id}`, { method: 'DELETE' });
       toast('Lançamento excluído.');

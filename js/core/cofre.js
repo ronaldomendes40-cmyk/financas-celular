@@ -8,6 +8,7 @@
 // - `armazenamento` = {get, set, del} (IndexedDB no navegador, memória nos testes).
 import { migrar, novoBanco } from './dados.js';
 import { destinoLancamento } from './destino.js';
+import { gerarParcelasExistentes } from './parcelas.js';
 import { classificarNovo } from './regras.js';
 
 export const CONFIG = {
@@ -85,7 +86,7 @@ async function cifrar(chave, obj) {
 async function decifrar(chave, blob) {
   const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: deB64(blob.iv) }, chave, deB64(blob.ct));
   // Bancos antigos são atualizados ao abrir (grava na próxima alteração).
-  return migrar(JSON.parse(new TextDecoder().decode(pt)), { destinoDe: destinoLancamento, classificar: classificarNovo });
+  return migrar(JSON.parse(new TextDecoder().decode(pt)), { destinoDe: destinoLancamento, classificar: classificarNovo, gerarParcelas: gerarParcelasExistentes });
 }
 
 function duracaoBloqueio(n) {

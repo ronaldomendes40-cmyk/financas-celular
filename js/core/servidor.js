@@ -4,6 +4,7 @@ import { categoriaTransferencia, estaPendente, inserir, lancamentoOut, nomeCateg
 import { destino, destinoLancamento } from './destino.js';
 import { importar } from './importar.js';
 import { mascarar } from './masking.js';
+import { propagarClassificacao } from './parcelas.js';
 import { detalhe, intervaloMes, resumo } from './painel.js';
 import { ehSalario, previsao } from './previsao.js';
 import * as regras from './regras.js';
@@ -178,16 +179,17 @@ export function criarServidor(cofre, { getDocument } = {}) {
     if (conteudo.includes('tipo')) l.tipo = umDe(json.tipo, ['entrada', 'saida'], 'Tipo');
     if (conteudo.includes('descricao')) l.descricao = mascarar(texto(json.descricao, 'Descrição'));
     if (conteudo.length) l.destino = destinoLancamento(l.descricao, l.data, l.tipo_transacao);
-    let regra = null;
+    let regra = null, parcelas = 0;
     if (['categoria_id', 'pessoa_id', 'motivo'].some((k) => k in json)) {
       if ('categoria_id' in json) l.categoria_id = refId(db, 'categorias', json.categoria_id, 'Categoria');
       if ('pessoa_id' in json) l.pessoa_id = refId(db, 'pessoas', json.pessoa_id, 'Pessoa');
       if ('motivo' in json) l.motivo = mascarar(texto(json.motivo, 'Motivo', { opcional: true }));
       l.classificado_por = l.categoria_id || l.pessoa_id ? 'manual' : null;
       regra = regras.salvarRegraDe(db, l);
+      parcelas = propagarClassificacao(db, l);
     }
     return {
-      lancamento: lancamentoOut(db, l), regra_id: regra ? regra.id : null,
+      lancamento: lancamentoOut(db, l), regra_id: regra ? regra.id : null, parcelas,
       similares: regra ? regras.candidatos(db, regra, l.id).length : 0,
     };
   });
