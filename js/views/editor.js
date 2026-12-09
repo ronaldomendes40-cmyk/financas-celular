@@ -2,7 +2,7 @@
 import { api, cadastros } from '../api.js';
 import { abrirSheet, confirmar, dataBr, fecharSheet, h, lerValor, moeda, toast } from '../ui.js';
 
-const origemTexto = (o) => (o === 'manual' ? 'manual' : o === 'parcela' ? 'parcela futura (criada pelo app)' : `importado (${o.toUpperCase()})`);
+const origemTexto = (o) => (o === 'manual' ? 'manual' : o === 'parcela' ? 'parcela criada pelo app' : `importado (${o.toUpperCase()})`);
 
 export function selectCategoria(categorias, tipo, valor) {
   const ativas = categorias.filter((c) => c.ativo && (c.tipo === tipo || c.tipo === 'ambos'));
@@ -67,7 +67,7 @@ export async function abrirEditor(l, aoMudar) {
       try {
         const r = await api(`/api/lancamentos/${l.id}`, { method: 'PATCH', json: corpo });
         aoMudar && aoMudar();
-        if (r.parcelas > 0) toast(`Salvo. As ${r.parcelas} parcela(s) futura(s) desta compra também foram classificadas.`);
+        if (r.parcelas > 0) toast(`Salvo. As outras ${r.parcelas} parcela(s) desta compra (meses anteriores e próximos) ficaram iguais.`);
         if (r.similares > 0) {
           oferecerAplicar(r.lancamento, r.similares, aoMudar);
         } else {
@@ -93,7 +93,7 @@ export async function abrirEditor(l, aoMudar) {
     class: 'btn link perigo', type: 'button',
     onclick: async () => {
       const ok = await confirmar('Excluir lançamento?', manual ? 'Esta ação não pode ser desfeita.'
-        : l.origem === 'parcela' ? 'Parcela futura criada pelo app. Quando a fatura deste mês for importada, a parcela entra de novo, vinda da fatura.'
+        : l.origem === 'parcela' ? 'Parcela criada pelo app. Se a fatura deste mês for importada, a parcela entra de novo, vinda da fatura.'
           : 'Lançamento importado: se importar o mesmo extrato de novo, ele volta como pendente.', 'Excluir');
       if (!ok) return;
       await api(`/api/lancamentos/${l.id}`, { method: 'DELETE' });

@@ -6,7 +6,7 @@ import { lerCsv } from './importers/csv.js';
 import { lerOfx } from './importers/ofx.js';
 import { lerPdf } from './importers/pdf.js';
 import { mascarar } from './masking.js';
-import { gerarParcelasFuturas, parcelaJaCriada } from './parcelas.js';
+import { gerarParcelas, parcelaJaCriada } from './parcelas.js';
 import { ehSalario } from './previsao.js';
 import { classificarNovo } from './regras.js';
 import { agoraIso, ErroImportacao, normalizar } from './util.js';
@@ -97,8 +97,8 @@ export async function importar(db, bytes, nomeArquivo, contaId, mapeamento, getD
     novos++;
   });
   // Compra parcelada ("LOJA 05/10"): cria as parcelas dos próximos meses, com a mesma classificação.
-  let parcelasFuturas = 0;
-  for (const l of inseridos) parcelasFuturas += gerarParcelasFuturas(db, l, imp.id);
+  let parcelasCriadas = 0;
+  for (const l of inseridos) parcelasCriadas += gerarParcelas(db, l, imp.id);
   imp.novos = novos;
   imp.existentes = imp.lidos - novos;
   const avisos = [...resultado.avisos];
@@ -106,7 +106,7 @@ export async function importar(db, bytes, nomeArquivo, contaId, mapeamento, getD
   const doArquivo = guardarPrevistosDoArquivo(db, conta, resultado, imp.id, avisos);
   const previstos = doExtrato + doArquivo;
   return {
-    saldo, previstos, parcelas_futuras: parcelasFuturas,
+    saldo, previstos, parcelas_criadas: parcelasCriadas,
     importacao_id: imp.id, formato, conta: conta.apelido, lidos: imp.lidos, existentes: imp.existentes,
     novos, classificados_por_regra: porRegra, pendentes, ignorados: resultado.ignorados, avisos,
   };

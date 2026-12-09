@@ -90,7 +90,7 @@ function resumo(r) {
     h('p', {}, `${r.classificados_por_regra} classificado(s) automaticamente por regra · `,
       h('strong', {}, `${r.pendentes} pendente(s)`)),
     r.avisos.length ? h('ul', { class: 'aviso' }, r.avisos.map((a) => h('li', {}, a))) : null,
-    r.parcelas_futuras ? h('p', {}, `${r.parcelas_futuras} parcela(s) futura(s) de compras parceladas criada(s) nos próximos meses.`) : null,
+    r.parcelas_criadas ? h('p', {}, `${r.parcelas_criadas} parcela(s) de compras parceladas criada(s) nos meses anteriores e próximos.`) : null,
     r.saldo ? h('p', {}, `Saldo da conta em ${dataBr(r.saldo.data)}: `, h('strong', { class: 'num' }, moeda(r.saldo.valor_centavos)),
       ` · ${r.previstos} lançamento(s) futuro(s) na previsão. `, h('a', { href: '#/previsao' }, 'Ver previsão'))
       : r.previstos ? h('p', {}, `${r.previstos} previsto(s) (faturas e lançamentos futuros) incluído(s) na previsão. `,

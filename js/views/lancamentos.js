@@ -67,7 +67,7 @@ function renderLista(itens, recarregar) {
       h('div', { class: 'cresce' },
         h('div', { class: 'desc' }, l.descricao),
         h('div', { class: 'pequeno' }, ...chips, l.tipo_transacao ? h('span', { class: 'sec' }, l.tipo_transacao) : null,
-          l.origem === 'parcela' ? h('span', { class: 'sec' }, 'parcela futura') : null)),
+          l.origem === 'parcela' ? h('span', { class: 'sec' }, 'parcela criada pelo app') : null)),
       h('span', { class: `num ${l.tipo === 'entrada' ? 'entrada-tx' : ''}` },
         `${l.tipo === 'entrada' ? '+' : '−'} ${moeda(l.valor_centavos)}`))));
   }

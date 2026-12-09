@@ -1,9 +1,9 @@
 // Compras parceladas no cartão (espelha app/parcelas.py).
 //
-// Uma compra "LOJA 05/10" já diz o futuro: faltam as parcelas 06 a 10, uma por mês. O app cria essas
-// parcelas futuras (origem 'parcela'), com a mesma descrição (só troca o número), o mesmo valor, o
-// mesmo cartão e a mesma classificação. Quando a fatura de verdade chega com a parcela, ela "casa" com
-// a parcela criada (não duplica) e a data/valor passam a ser os da fatura.
+// Uma compra "LOJA 05/10" diz a compra inteira: parcelas 01 a 10, uma por mês. O app cria as que faltam,
+// antes e depois (origem 'parcela'), com a mesma descrição (só troca o número), o mesmo valor, o mesmo
+// cartão e a mesma classificação. Quando a fatura de verdade chega com a parcela, ela "casa" com a
+// parcela criada (não duplica) e a data/valor passam a ser os da fatura.
 import { inserir, obter } from './dados.js';
 import { somaMeses } from './previsao.js';
 import { agoraIso } from './util.js';
@@ -45,18 +45,18 @@ export function mesmaCompra(a, b) {
 const ehCartao = (db, contaId) => (obter(db, 'contas', contaId) || {}).tipo === 'cartao';
 
 /**
- * Cria as parcelas que faltam depois desta (k+1 até n), se ainda não existirem.
+ * Cria as parcelas que faltam da compra (1 até n, antes e depois desta), se ainda não existirem.
  * Só para compras (saída) importadas de um cartão. Devolve quantas criou.
  */
-export function gerarParcelasFuturas(db, l, importacaoId = l.importacao_id ?? null) {
+export function gerarParcelas(db, l, importacaoId = l.importacao_id ?? null) {
   if (l.tipo !== 'saida' || ['manual', 'parcela'].includes(l.origem) || !ehCartao(db, l.conta_id)) return 0;
   const p = marcaParcela(l.descricao);
-  if (!p || p.k >= p.n) return 0;
+  if (!p) return 0;
   const irmas = db.lancamentos.filter((x) => mesmaCompra(x, l));
   const classificado = !!(l.categoria_id || l.pessoa_id);
   let n = 0;
-  for (let j = p.k + 1; j <= p.n; j++) {
-    if (irmas.some((x) => marcaParcela(x.descricao).k === j)) continue;
+  for (let j = 1; j <= p.n; j++) {
+    if (j === p.k || irmas.some((x) => marcaParcela(x.descricao).k === j)) continue;
     const descricao = l.descricao.trim().replace(/\d{2}\/\d{2}$/, `${dois(j)}/${dois(p.n)}`);
     inserir(db, 'lancamentos', {
       data: somaMesesData(l.data, j - p.k), valor_centavos: l.valor_centavos, tipo: l.tipo, descricao,
@@ -89,11 +89,14 @@ export function parcelaJaCriada(db, contaId) {
   };
 }
 
-/** Ao classificar uma parcela à mão, as parcelas criadas da mesma compra recebem a mesma classificação. */
+/**
+ * Ao classificar uma parcela à mão, as outras parcelas da mesma compra (anteriores e próximas, criadas pelo
+ * app ou importadas) recebem a mesma classificação. Só não muda a que você classificou à mão.
+ */
 export function propagarClassificacao(db, l) {
   let n = 0;
   for (const x of db.lancamentos) {
-    if (x.id === l.id || x.origem !== 'parcela' || x.classificado_por === 'manual' || !mesmaCompra(x, l)) continue;
+    if (x.id === l.id || x.classificado_por === 'manual' || !mesmaCompra(x, l)) continue;
     Object.assign(x, {
       categoria_id: l.categoria_id, pessoa_id: l.pessoa_id, motivo: l.motivo,
       classificado_por: l.categoria_id || l.pessoa_id ? 'regra' : null,
@@ -103,10 +106,10 @@ export function propagarClassificacao(db, l) {
   return n;
 }
 
-/** Bancos antigos: cria as parcelas futuras das compras já importadas (da parcela mais recente). */
+/** Bancos antigos: cria as parcelas que faltam das compras já importadas (da parcela mais recente). */
 export function gerarParcelasExistentes(db) {
   const ordem = [...db.lancamentos].sort((a, b) => b.data.localeCompare(a.data) || b.id - a.id);
   let n = 0;
-  for (const l of ordem) n += gerarParcelasFuturas(db, l);
+  for (const l of ordem) n += gerarParcelas(db, l);
   return n;
 }
