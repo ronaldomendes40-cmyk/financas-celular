@@ -1,10 +1,11 @@
 // Pessoas, categorias/subcategorias, contas, regras, backup e segurança.
 import { api, cadastros } from '../api.js';
+import { secaoPlanilhas } from './planilhas.js';
 import { bloquear } from '../app.js';
 import { abrirSheet, confirmar, h, pedir, toast } from '../ui.js';
 
 // Mostrada em Cadastros > Segurança: ajuda a saber se o celular já pegou a atualização.
-const VERSAO_APP = '2026.12.09-6';
+const VERSAO_APP = '2026.12.09-7';
 
 export async function viewCadastros(main) {
   const dados = await cadastros(true);
@@ -15,6 +16,7 @@ export async function viewCadastros(main) {
     secaoContas(dados.contas, recarregar),
     await secaoRegras(),
     secaoBackup(recarregar),
+    secaoPlanilhas(),
     secaoSeguranca());
 }
 

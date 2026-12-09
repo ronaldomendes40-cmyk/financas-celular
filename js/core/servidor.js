@@ -2,6 +2,7 @@
 // quem responde é este módulo, dentro do aparelho. Toda alteração é gravada criptografada.
 import { categoriaTransferencia, estaPendente, inserir, lancamentoOut, nomeCategoria, obter, remover } from './dados.js';
 import { destino, destinoLancamento } from './destino.js';
+import { exportarCsv } from './exportar.js';
 import { importar } from './importar.js';
 import { mascarar } from './masking.js';
 import { propagarClassificacao, somaMesesData } from './parcelas.js';
@@ -81,6 +82,8 @@ export function criarServidor(cofre, { getDocument } = {}) {
 
   // ---- backup ----
   rota('GET', '/api/backup', async () => cofre.exportar(), { altera: false });
+  // planilhas CSV (não criptografadas), para abrir no Excel/Google Planilhas
+  rota('GET', '/api/exportar/csv', ({ db }) => ({ arquivos: exportarCsv(db, { pendente: (l) => estaPendente(db, l) }) }), { altera: false });
   rota('POST', '/api/backup/restaurar', async ({ json }) => { await cofre.restaurarDados(json.backup, json.segredo); return { ok: true }; }, { altera: false });
   rota('POST', '/api/backup/restaurar-novo', async ({ json }) => { await cofre.restaurarNoAparelhoNovo(json.backup, json.segredo); return { ok: true }; }, { publica: true, altera: false });
   // Pública: quem perdeu PIN e código precisa poder recomeçar (limpar o navegador teria o mesmo efeito).
