@@ -67,20 +67,80 @@ export function modelosSalario(db, base) {
   return modelos;
 }
 
-/** Média mensal das saídas das contas correntes (sem transferências) nos 3 meses fechados antes de `mes`. */
+// Pagamento de fatura de cartão: conta como gasto da conta corrente (as compras novas no cartão viram
+// fatura). Outras transferências (aplicação, PIX entre contas próprias) não.
+const PADRAO_FATURA = /\b(FATURA|PAGTO FATURA)\b|\bITAU (VISA|MASTER|MC)\b/;
+const fimDoMes = (mes) => `${mes}-${String(diasNoMes(mes)).padStart(2, '0')}`;
+
+/** Saída da conta corrente que conta como gasto do mês: tudo, menos transferência que não é fatura. */
+function gastoDaConta(db, l, contas) {
+  if (l.tipo !== 'saida' || !contas.has(l.conta_id)) return false;
+  const c = obter(db, 'categorias', l.categoria_id);
+  return !(c && c.ignorar_dashboard) || PADRAO_FATURA.test(normalizar(`${l.tipo_transacao || ''} ${l.descricao}`));
+}
+
+/**
+ * Gasto médio mensal das contas correntes, com as faturas de cartão pagas, nos meses fechados (até 3)
+ * antes de `mes`. O 1º mês com lançamentos de cada conta não entra: o extrato costuma começar no meio dele.
+ */
 export function mediaGastosConta(db, mes) {
-  const meses = [1, 2, 3].map((n) => somaMeses(mes, -n));
   const contas = new Set(db.contas.filter((c) => c.tipo === 'conta').map((c) => c.id));
-  const tot = new Map();
+  const primeiro = new Map();
   for (const l of db.lancamentos) {
+    if (!contas.has(l.conta_id)) continue;
     const m = l.data.slice(0, 7);
-    if (l.tipo !== 'saida' || !contas.has(l.conta_id) || !meses.includes(m)) continue;
-    const c = obter(db, 'categorias', l.categoria_id);
-    if (c && c.ignorar_dashboard) continue;
-    tot.set(m, (tot.get(m) || 0) + l.valor_centavos);
+    if (!primeiro.has(l.conta_id) || m < primeiro.get(l.conta_id)) primeiro.set(l.conta_id, m);
   }
-  if (!tot.size) return null;
-  return Math.round([...tot.values()].reduce((a, b) => a + b, 0) / tot.size);
+  if (!primeiro.size) return null;
+  const inicio = [...primeiro.values()].sort().at(-1); // mês inteiro só depois do 1º mês de todas
+  const meses = [1, 2, 3].map((n) => somaMeses(mes, -n)).filter((m) => m > inicio);
+  if (!meses.length) return null;
+  let total = 0;
+  for (const l of db.lancamentos) if (meses.includes(l.data.slice(0, 7)) && gastoDaConta(db, l, contas)) total += l.valor_centavos;
+  return Math.round(total / meses.length);
+}
+
+/**
+ * Saldo das contas correntes no fim de cada mês (o negativo que passa de um mês para o outro) e o menor
+ * saldo do mês (o pior momento). Calculado de trás para frente a partir de um saldo conhecido (de
+ * preferência o último "saldo do dia" do extrato, que fecha com os lançamentos importados). Só para os
+ * meses que terminam depois do 1º lançamento da conta e antes do saldo mais recente dela; os outros ficam null.
+ */
+export function saldosDosMeses(db, meses) {
+  const out = Object.fromEntries(meses.map((m) => [m, { saldo_fim: null, menor_saldo: null }]));
+  const prioridade = { saldo_dia: 2, extrato: 1 };
+  for (const c of db.contas.filter((x) => x.tipo === 'conta')) {
+    const ancora = db.saldos.filter((x) => x.conta_id === c.id)
+      .sort((a, b) => (prioridade[b.origem] || 0) - (prioridade[a.origem] || 0) || b.data.localeCompare(a.data))[0];
+    const ls = db.lancamentos.filter((l) => l.conta_id === c.id);
+    if (!ancora || !ls.length) continue;
+    const sinal = (l) => (l.tipo === 'entrada' ? l.valor_centavos : -l.valor_centavos);
+    const porDia = new Map();
+    for (const l of ls) porDia.set(l.data, (porDia.get(l.data) || 0) + sinal(l));
+    const primeiro = [...porDia.keys()].sort()[0];
+    const ultimoSaldo = db.saldos.filter((x) => x.conta_id === c.id).map((x) => x.data).sort().at(-1);
+    // saldo no fim do dia d = âncora - movimentos depois de d até a âncora (ou + movimentos da âncora até d)
+    const saldoEm = (d) => {
+      let v = ancora.valor_centavos;
+      for (const [dia, mov] of porDia) {
+        if (dia > d && dia <= ancora.data) v -= mov;
+        else if (dia > ancora.data && dia <= d) v += mov;
+      }
+      return v;
+    };
+    for (const m of meses) {
+      const fim = fimDoMes(m);
+      if (fim >= primeiro && (fim < ancora.data || fim < ultimoSaldo)) {
+        out[m].saldo_fim = (out[m].saldo_fim || 0) + saldoEm(fim);
+      }
+      const dias = [...porDia.keys()].filter((d) => d.slice(0, 7) === m && d <= (ultimoSaldo > ancora.data ? ultimoSaldo : ancora.data));
+      if (dias.length) {
+        const menor = Math.min(...dias.map(saldoEm));
+        out[m].menor_saldo = (out[m].menor_saldo || 0) + menor;
+      }
+    }
+  }
+  return meses.map((m) => ({ mes: m, ...out[m] }));
 }
 
 export function previsao(db, hoje) {
@@ -111,6 +171,10 @@ export function previsao(db, hoje) {
   itens.sort((a, b) => a.data.localeCompare(b.data) || (a.tipo === 'entrada' ? -1 : 1));
 
   const media = mediaGastosConta(db, mes0);
+  const contasCorrentes = new Set(db.contas.filter((c) => c.tipo === 'conta').map((c) => c.id));
+  // o que já saiu da conta no mês do saldo (até a data dele)
+  const jaSaiu = db.lancamentos.filter((l) => l.data.slice(0, 7) === mes0 && l.data <= base && gastoDaConta(db, l, contasCorrentes))
+    .reduce((a, l) => a + l.valor_centavos, 0);
   let saldo = saldos.reduce((a, s) => a + s.valor_centavos, 0);
   let comMedia = saldo;
   const porMes = meses.map((mes) => {
@@ -119,10 +183,15 @@ export function previsao(db, hoje) {
     const saidas = its.filter((i) => i.tipo === 'saida').reduce((a, i) => a + i.valor_centavos, 0);
     const inicio = saldo;
     saldo = inicio + entradas - saidas;
-    // estimativa do dia a dia: no 1º mês, só a parte que falta do mês
-    const fracao = mes === mes0 ? (diasNoMes(mes) - Number(base.slice(8, 10))) / diasNoMes(mes) : 1;
-    comMedia += entradas - saidas - (media ? Math.round(media * fracao) : 0);
-    return { mes, inicio, entradas, saidas, fim: saldo, fim_com_media: media ? comMedia : null, itens: its };
+    // Gasto do mês: pelo menos o gasto médio da conta (com as faturas), ou os previstos se forem maiores.
+    // No mês do saldo, só o que ainda falta sair.
+    const gasto = media === null ? null : Math.max(saidas, media - (mes === mes0 ? jaSaiu : 0));
+    const inicioComMedia = gasto === null ? null : comMedia;
+    if (gasto !== null) comMedia += entradas - gasto;
+    return {
+      mes, inicio, entradas, saidas, fim: saldo, gasto_estimado: gasto,
+      inicio_com_media: inicioComMedia, fim_com_media: gasto === null ? null : comMedia, itens: its,
+    };
   });
 
   const cartoes = db.contas.filter((c) => c.ativo && c.tipo === 'cartao').map((c) => ({

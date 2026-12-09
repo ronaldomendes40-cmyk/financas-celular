@@ -277,3 +277,12 @@ button.kpi { text-align: left; cursor: pointer; }
 .botoes .btn { flex: 1 1 140px; }
 .bloco-sub { display: block; }
 .btn.pequeno { min-height: 34px; padding: 0 10px; font-size: .85rem; flex: none; }
+
+/* Saldo da conta no fim de cada mês (Início > Últimos 6 meses) */
+.tabela-saldos { width: 100%; border-collapse: collapse; font-size: .9rem; }
+.tabela-saldos td, .tabela-saldos th { padding-left: 6px; white-space: nowrap; }
+.tabela-saldos th { text-align: right; font-weight: 500; color: var(--text-secondary); font-size: .8rem; padding: 4px 0; }
+.tabela-saldos th:first-child, .tabela-saldos td:first-child { text-align: left; }
+.tabela-saldos td { text-align: right; padding: 6px 0; border-top: 1px solid var(--borda); }
+.tabela-saldos .neg { color: var(--perigo); }
+.tabela-saldos .pos { color: var(--ok); }

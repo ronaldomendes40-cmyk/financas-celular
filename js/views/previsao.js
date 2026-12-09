@@ -51,25 +51,27 @@ function pontoDePartida(p, ctx) {
 }
 
 function cardMes(m, primeiro, ctx) {
-  const falta = m.fim < 0;
+  const fim = m.fim_com_media ?? m.fim; // o mais provável: com o gasto médio da conta
+  const falta = fim < 0;
   return h('section', { class: 'card mes-prev' },
     h('h2', {}, mesNome(m.mes)),
     h('div', { class: 'linha entre' },
       h('span', { class: 'sec' }, primeiro ? `Saldo em ${dataBr(primeiro.base)}` : 'Começa com'),
-      h('b', { class: `num ${cls(m.inicio)}` }, moeda(m.inicio))),
+      h('b', { class: `num ${cls(m.inicio_com_media ?? m.inicio)}` }, moeda(m.inicio_com_media ?? m.inicio))),
     m.itens.length ? h('ul', { class: 'lista' }, m.itens.map((it) => itemPrevisto(it, ctx)))
       : h('p', { class: 'sec pequeno' }, 'Nada previsto neste mês.'),
     h('div', { class: 'rodape' },
-      h('div', { class: 'linha entre sec pequeno' }, h('span', {}, `Entra ${moeda(m.entradas)} · sai ${moeda(m.saidas)}`)),
+      h('div', { class: 'linha entre sec pequeno' }, h('span', {},
+        `Entra ${moeda(m.entradas)} · sai ${moeda(m.gasto_estimado ?? m.saidas)}${m.gasto_estimado !== null && m.gasto_estimado > m.saidas ? ' (gasto médio)' : ''}`)),
       h('div', { class: 'linha entre' },
         h('b', {}, `Termina ${mesNome(m.mes).split(' ')[0].toLowerCase()} com`),
-        h('b', { class: `num ${cls(m.fim)}` }, moeda(m.fim))),
-      h('p', { class: `pequeno ${cls(m.fim)}` }, falta
-        ? `Vai faltar ${moeda(-m.fim)}: a conta fica no limite (cheque especial).`
-        : `Vai sobrar ${moeda(m.fim)}.`),
+        h('b', { class: `num ${cls(fim)}` }, moeda(fim))),
+      h('p', { class: `pequeno ${cls(fim)}` }, falta
+        ? `Vai faltar ${moeda(-fim)}: a conta fica no limite (cheque especial).`
+        : `Vai sobrar ${moeda(fim)}.`),
       m.fim_com_media !== null ? h('p', { class: 'sec pequeno' },
-        `Se os gastos do dia a dia na conta (débito, PIX, boletos) seguirem a média, termina com `,
-        h('b', { class: `num ${cls(m.fim_com_media)}` }, moeda(m.fim_com_media)), '.') : null));
+        'Só com o que já é conhecido (sem as compras e contas que ainda vão aparecer), terminaria com ',
+        h('b', { class: `num ${cls(m.fim)}` }, moeda(m.fim)), '.') : null));
 }
 
 function itemPrevisto(it, ctx) {
@@ -155,6 +157,7 @@ function comoCalcula(p) {
       h('li', {}, 'Soma os lançamentos futuros do extrato, as faturas e os previstos que você informou.'),
       h('li', {}, sal ? `Salário estimado pela mediana dos últimos 3 meses (${sal}), só nos meses em que ele ainda não entrou nem está previsto.`
         : 'Salário estimado: aparece quando houver salário em pelo menos 2 meses (importe os extratos anteriores).'),
-      h('li', {}, p.media_gastos_conta ? `Gastos do dia a dia que ainda não aconteceram não entram na conta principal; a linha "se seguir a média" usa ${moeda(p.media_gastos_conta)} por mês (média dos últimos 3 meses na conta corrente).`
-        : 'Gastos do dia a dia que ainda não aconteceram não entram.')));
+      h('li', {}, p.media_gastos_conta ? `Gastos: em cada mês sai pelo menos o gasto médio da conta corrente, ${moeda(p.media_gastos_conta)} por mês (meses completos mais recentes, até 3; inclui as faturas de cartão pagas, débitos, PIX e boletos). Se o que já está previsto for maior, vale o previsto. No mês de hoje, só o que ainda falta sair.`
+        : 'Gastos do dia a dia que ainda não aconteceram não entram (importe extratos de meses completos para o app calcular o gasto médio).'),
+      h('li', {}, 'O saldo de um mês passa para o seguinte: se um mês termina no negativo, o próximo já começa devendo.')));
 }

@@ -1,6 +1,7 @@
 // Dados do dashboard: gastos (saídas) do mês por pessoa, por categoria e por dia;
 // entradas por tipo (categoria) e quanto entrou de transferências suas (à parte).
 // Transferências/pagamento de fatura (ignorar_dashboard) ficam de fora.
+import { saldosDosMeses } from './previsao.js';
 import { estaPendente, lancamentoOut, obter } from './dados.js';
 
 const SEM = 0; // id de "Sem categoria" / "Sem pessoa"
@@ -48,7 +49,10 @@ function transferenciasRecebidas(db, mes) {
   }).reduce((a, l) => a + l.valor_centavos, 0);
 }
 
-/** Entrou x saiu nos 6 meses até `mes` (mesmas regras: sem transferências). */
+/**
+ * Entrou x saiu nos 6 meses até `mes` (mesmas regras: sem transferências) e o saldo da conta corrente no fim
+ * de cada mês e no pior momento (o negativo que se acumula; ver saldosDosMeses).
+ */
 function historico(db, mes) {
   const [, ano, m] = intervaloMes(mes);
   const meses = [];
@@ -64,7 +68,8 @@ function historico(db, mes) {
     if (c && c.ignorar_dashboard) continue;
     t[l.tipo === 'entrada' ? 'entradas' : 'saidas'] += l.valor_centavos;
   }
-  return meses.map((x) => tot[x]);
+  const saldos = saldosDosMeses(db, meses);
+  return meses.map((x, i) => ({ ...tot[x], saldo_fim: saldos[i].saldo_fim, menor_saldo: saldos[i].menor_saldo }));
 }
 
 export function resumo(db, mes) {

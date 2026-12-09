@@ -123,6 +123,7 @@ function guardarSaldoEFuturos(db, conta, resultado, importacaoId) {
   if (ultimo && data < ultimo) return { saldo: null, previstos: 0 };
   db.saldos = db.saldos.filter((x) => !(x.conta_id === conta.id && x.data === data));
   inserir(db, 'saldos', { conta_id: conta.id, data, valor_centavos: valor, origem: 'extrato', importacao_id: importacaoId, criado_em: agoraIso() });
+  guardarSaldoDoDia(db, conta, resultado, importacaoId);
   db.previstos = db.previstos.filter((p) => !(p.conta_id === conta.id && p.origem === 'extrato'));
   const futuros = resultado.futuros || [];
   for (const f of futuros) {
@@ -133,6 +134,22 @@ function guardarSaldoEFuturos(db, conta, resultado, importacaoId) {
     });
   }
   return { saldo: { data, valor_centavos: valor }, previstos: futuros.length };
+}
+
+/**
+ * Último "saldo do dia" da tabela do extrato: é o saldo exato depois do último lançamento listado (o saldo
+ * do topo pode já incluir movimentos que a tabela ainda não mostra). Vem impresso SEM sinal: o sinal é o
+ * que fica mais perto de "saldo do topo - lançamentos listados depois daquele dia".
+ * Serve de âncora para o saldo no fim de cada mês (painel).
+ */
+function guardarSaldoDoDia(db, conta, resultado, importacaoId) {
+  const dia = resultado.saldoDia;
+  if (!dia || dia.data >= resultado.saldo.data) return;
+  const depois = resultado.transacoes.filter((t) => t.data > dia.data && t.data <= resultado.saldo.data).reduce((a, t) => a + t.valor, 0);
+  const esperado = resultado.saldo.valor - depois;
+  const valor = Math.abs(dia.valor - esperado) <= Math.abs(-dia.valor - esperado) ? dia.valor : -dia.valor;
+  db.saldos = db.saldos.filter((x) => !(x.conta_id === conta.id && x.data === dia.data));
+  inserir(db, 'saldos', { conta_id: conta.id, data: dia.data, valor_centavos: valor, origem: 'saldo_dia', importacao_id: importacaoId, criado_em: agoraIso() });
 }
 
 /**

@@ -84,6 +84,7 @@ export const LeitorItauContaCorrente = {
   ler(paginas) {
     const transacoes = [], futuros = [];
     let ignorados = 0, falhas = 0;
+    let saldoDia = null; // último "saldo do dia" da tabela (impresso SEM sinal)
     let modo = 'inicio';
     let cols = null;
 
@@ -109,7 +110,12 @@ export const LeitorItauContaCorrente = {
           const valorW = linha.find((w) => DINHEIRO.test(w.text) && cols.desc < w.x0 && w.x1 < cols.saldo);
           if (!valorW) {
             if (linha.slice(1).some((w) => cols.lanc - 2 <= w.x0 && w.x0 < cols.valor)) falhas++;
-            continue; // senão: linha só de saldo do dia
+            else if (modo === 'normal') { // linha só de saldo do dia
+              const sw = linha.find((w) => DINHEIRO.test(w.text) && w.x1 > cols.saldo);
+              const data = parseData(primeira.text);
+              if (sw && (!saldoDia || data > saldoDia.data)) saldoDia = { data, valor: Math.abs(parseValor(sw.text)) };
+            }
+            continue;
           }
           atual = {
             data: parseData(primeira.text),
@@ -141,7 +147,7 @@ export const LeitorItauContaCorrente = {
       tipoTransacao: t.lanc.join(' ') || null, fitid: null,
     });
     return {
-      transacoes: transacoes.map(saida), futuros: futuros.map(saida), saldo: saldoDoExtrato(paginas),
+      transacoes: transacoes.map(saida), futuros: futuros.map(saida), saldo: saldoDoExtrato(paginas), saldoDia,
       formato: 'pdf', tipoConta: 'conta', ignorados: ignorados + falhas, avisos,
     };
   },

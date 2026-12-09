@@ -25,7 +25,8 @@ export async function viewDashboard(main) {
       p ? situacaoHoje(p) : null,
       resultadoDoMes(d),
       h('section', { class: 'card' }, h('h2', {}, 'Últimos 6 meses'),
-        colunasMeses(d.historico, { selecionado: mesSel, aoClicar: (m) => { if (m !== mesSel) mudarMes(m); } })),
+        colunasMeses(d.historico, { selecionado: mesSel, aoClicar: (m) => { if (m !== mesSel) mudarMes(m); } }),
+        saldoAcumulado(d.historico)),
       h('section', { class: 'card' }, h('h2', {}, 'Quanto cada um gastou'),
         barrasRanking(d.por_pessoa, { vazio: 'Sem gastos neste mês.', aoClicar: (f) => detalhe(f, 'pessoa', desenhar) })),
       h('section', { class: 'card' }, h('h2', {}, 'Com o que foi gasto'),
@@ -60,14 +61,43 @@ function situacaoHoje(p) {
     h('b', { class: `num ${classe}` }, valor));
   const aPagar = p.cartoes.reduce((a, c) => a + c.a_pagar, 0);
   const [m0, m1] = p.meses;
+  // previsão com o gasto médio da conta (o mais provável); sem histórico, só o que já é conhecido
+  const fim = (m) => (m.fim_com_media ?? m.fim);
+  const sub = p.media_gastos_conta ? `com o gasto médio de ${moeda(p.media_gastos_conta)}/mês` : 'só o que já é conhecido';
   return h('section', { class: 'card situacao' }, h('h2', {}, 'Sua situação hoje'),
     h('ul', { class: 'lista' },
       linha('Conta corrente', `saldo em ${dataBr(p.base)}${p.saldo_total < 0 ? ' · usando o limite da conta' : ''}`,
         moeda(p.saldo_total), cls(p.saldo_total)),
       p.cartoes.length ? linha('Cartões a pagar', aPagar ? 'faturas informadas' : 'informe a fatura em aberto na previsão', moeda(aPagar)) : null,
-      linha(`Previsto no fim de ${nomeMes(m0.mes)}`, null, moeda(m0.fim), cls(m0.fim)),
-      m1 ? linha(`Previsto no fim de ${nomeMes(m1.mes)}`, null, moeda(m1.fim), cls(m1.fim)) : null),
+      linha(`Previsto no fim de ${nomeMes(m0.mes)}`, sub, moeda(fim(m0)), cls(fim(m0))),
+      m1 ? linha(`Previsto no fim de ${nomeMes(m1.mes)}`, sub, moeda(fim(m1)), cls(fim(m1))) : null),
     verPrevisao);
+}
+
+/** Saldo da conta corrente no fim de cada mês e o pior momento do mês: o negativo que passa de um mês para o outro. */
+function saldoAcumulado(historico) {
+  const linhas = historico.filter((m) => m.saldo_fim !== null || m.menor_saldo !== null);
+  if (!linhas.length) {
+    return h('p', { class: 'sec pequeno' }, 'Importe os extratos da conta corrente (PDF) para ver o saldo no fim de cada mês.');
+  }
+  const cls = (v) => (v === null ? 'sec' : v < 0 ? 'neg' : 'pos');
+  const val = (v, sinal = false) => h('td', { class: `num ${cls(v)}` }, v === null ? '—' : `${sinal && v > 0 ? '+' : ''}${moeda(v)}`);
+  // quanto o saldo mudou no mês: o que de fato sobrou ou faltou na conta (já com as faturas pagas)
+  const variacao = (m) => {
+    const i = historico.indexOf(m);
+    const ant = i > 0 ? historico[i - 1].saldo_fim : null;
+    return m.saldo_fim !== null && ant !== null ? m.saldo_fim - ant : null;
+  };
+  return h('div', {},
+    h('h3', { class: 'sec' }, 'Saldo da conta corrente'),
+    h('table', { class: 'tabela-saldos' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'Mês'), h('th', {}, 'No fim'), h('th', {}, 'Mudou'), h('th', {}, 'Pior momento'))),
+      h('tbody', {}, linhas.map((m) => h('tr', {}, h('td', {}, mesNome(m.mes).split(' ')[0].slice(0, 3)),
+        val(m.saldo_fim), val(variacao(m), true), val(m.menor_saldo))))),
+    h('p', { class: 'sec pequeno' },
+      'O saldo passa de um mês para o outro: é aqui que o negativo se acumula. "Mudou" é quanto o saldo subiu ou caiu ',
+      'no mês, já com as faturas de cartão pagas. "Pior momento" é o menor saldo do mês (normalmente logo depois de pagar ',
+      'a fatura). Se o gráfico acima mostra que sobrou, mas o saldo caiu, faltam importar as faturas do cartão daquele mês.'));
 }
 
 function resultadoDoMes(d) {
@@ -84,6 +114,8 @@ function resultadoDoMes(d) {
       h('span', {}, 'Entrou'), barra(d.entradas, 'var(--series-1)'), h('b', { class: 'num' }, moeda(d.entradas)),
       h('span', {}, 'Saiu'), barra(d.saidas, 'var(--series-2)'), h('b', { class: 'num' }, moeda(d.saidas))),
     h('p', { class: 'sec pequeno' }, `Salário ${moeda(d.salario)} · outras entradas ${moeda(d.entradas - d.salario)}`),
+    h('p', { class: 'sec pequeno' }, 'Este é só o resultado do mês (entrou menos saiu; compras do cartão na data da compra). ',
+      'O negativo que vem dos meses anteriores está no saldo da conta, em "Últimos 6 meses".'),
     d.pendentes ? h('button', { class: 'aviso-pend', type: 'button', onclick: () => { location.hash = `#/lancamentos?pendentes=1&mes=${d.mes}`; } },
       `${d.pendentes} lançamento(s) sem categoria ou pessoa. Toque para classificar: os números ficam mais certos.`) : null);
 }
