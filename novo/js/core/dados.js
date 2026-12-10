@@ -50,9 +50,9 @@ export const PADROES_TRANSFERENCIA = [
   /\bFATURA\b/, /\bPAGAMENTO RECEBIDO\b/, /\bPAGTO FATURA\b/, /\bITAU (VISA|MASTER|MC)\b/, /\bRESGATE\b/, /\bAPLICACAO\b/,
 ];
 
-export const VERSAO_BANCO = 6;
+export const VERSAO_BANCO = 7;
 // saldos: {conta_id, data, valor_centavos COM sinal, origem}; previstos: lançamentos futuros conhecidos.
-const TABELAS = ['pessoas', 'categorias', 'contas', 'lancamentos', 'regras', 'lotes', 'importacoes', 'saldos', 'previstos', 'historico'];
+const TABELAS = ['pessoas', 'categorias', 'contas', 'lancamentos', 'regras', 'lotes', 'importacoes', 'saldos', 'previstos', 'historico', 'documentos'];
 
 export function novoBanco() {
   const db = { versao: VERSAO_BANCO, seq: {} };

@@ -109,3 +109,9 @@ export function decodificar(bytes, preferida) {
 }
 
 export function agoraIso() { return new Date().toISOString(); }
+
+/** SHA-256 dos bytes de um arquivo (para avisar quando o mesmo arquivo é importado de novo). */
+export async function sha256Hex(bytes) {
+  const buf = await crypto.subtle.digest('SHA-256', bytes);
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}

@@ -74,7 +74,7 @@ export function gerarParcelas(db, l, importacaoId = l.importacao_id ?? null) {
  * Na importação: a parcela que chega na fatura "casa" com a parcela criada antes pelo app (mesma compra e
  * mesmo número). Ela não entra de novo; a criada fica com a data e o valor da fatura. Cada criada casa uma vez.
  */
-export function parcelaJaCriada(db, contaId) {
+export function parcelaJaCriada(db, contaId, { aplicar = true } = {}) {
   const criadas = db.lancamentos.filter((x) => x.conta_id === contaId && x.origem === 'parcela');
   const usadas = new Set();
   return (t, descricao) => {
@@ -84,8 +84,7 @@ export function parcelaJaCriada(db, contaId) {
     const g = criadas.find((x) => !usadas.has(x.id) && marcaParcela(x.descricao).k === p.k && mesmaCompra(x, nova));
     if (!g) return false;
     usadas.add(g.id);
-    g.data = t.data;
-    g.valor_centavos = Math.abs(t.valor);
+    if (aplicar) { g.data = t.data; g.valor_centavos = Math.abs(t.valor); }
     return true;
   };
 }

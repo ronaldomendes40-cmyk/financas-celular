@@ -18,7 +18,7 @@ const ROTAS = {
   '/': ['Início', viewDashboard],
   '/lancamentos': ['Lançamentos', viewLancamentos],
   '/novo': ['Novo lançamento', viewNovo],
-  '/importar': ['Importar extrato', viewImportar],
+  '/importar': ['Central de Importação', viewImportar],
   '/cadastros': ['Cadastros', viewCadastros],
   '/previsao': ['Previsão', viewPrevisao],
   '/identificar': ['A identificar', viewIdentificar],

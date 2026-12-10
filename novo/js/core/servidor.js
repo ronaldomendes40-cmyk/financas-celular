@@ -3,7 +3,7 @@
 import { categoriaTransferencia, estaPendente, inserir, lancamentoOut, nomeCategoria, obter, remover, tipoPessoaPadrao, TIPOS_PESSOA } from './dados.js';
 import { destino, destinoLancamento } from './destino.js';
 import { exportarCsv } from './exportar.js';
-import { importar } from './importar.js';
+import { analisar, conferencia, conferirTipo, gravar, importar, lerArquivo, tipoDocumento } from './importar.js';
 import { mascarar } from './masking.js';
 import { marcaParcela, propagarClassificacao, somaMesesData } from './parcelas.js';
 import { apagarExemplo, carregarExemplo, temExemplo } from './exemplo.js';
@@ -14,7 +14,7 @@ import { detalhe, intervaloMes, resumo } from './painel.js';
 import { ehSalario, previsao, previstosRealizados } from './previsao.js';
 import * as regras from './regras.js';
 import { Cofre, CONFIG, ErroCofre } from './cofre.js';
-import { agoraIso, ErroImportacao, normalizar, semH } from './util.js';
+import { agoraIso, ErroImportacao, normalizar, semH, sha256Hex } from './util.js';
 
 export const INATIVIDADE_MIN = 10;
 
@@ -271,6 +271,92 @@ export function criarServidor(cofre, { getDocument } = {}) {
     const gd = getDocument ? await getDocument() : null;
     return importar(db, form.bytes, form.nome, Number(form.conta_id), mapa, gd);
   });
+  // ---- Central de Importação: prévia (nada é gravado) -> revisão -> confirmar ----
+  // A prévia guarda o arquivo só na memória, até confirmar ou descartar (some ao bloquear/fechar o app).
+  const previas = new Map();
+  let seqPrevia = 0;
+  const palavras = (s) => normalizar(s || '').split(/[^A-Z0-9]+/).filter((w) => w.length >= 3 && !['CARTAO', 'CONTA', 'ITAU', 'FATURA', 'PDF', 'CSV'].includes(w));
+  const contaPara = (db, resultado, contaId, nomeArquivo) => {
+    const escolhida = obter(db, 'contas', contaId);
+    const doArquivo = new Set(palavras(nomeArquivo));
+    const tipo = resultado.tipoConta || (escolhida && escolhida.tipo);
+    // o nome do arquivo diz qual é (ex.: "gold_setembro.pdf" -> "Cartão Gold"): vale mais que a escolha padrão
+    const peloNome = db.contas.filter((c) => c.ativo && (!tipo || c.tipo === tipo) && palavras(c.apelido).some((w) => doArquivo.has(w)));
+    if (peloNome.length === 1) return peloNome[0];
+    if (escolhida && (!resultado.tipoConta || resultado.tipoConta === escolhida.tipo)) return escolhida;
+    // o arquivo diz que é de cartão (ou de conta) e a escolhida não é: usa a do tipo certo cujo nome aparece no
+    // nome do arquivo (ex.: "black_setembro.pdf" -> "Cartão Black"); senão a primeira do tipo (a revisão mostra e
+    // deixa trocar)
+    const doTipo = db.contas.filter((c) => c.ativo && c.tipo === resultado.tipoConta);
+    if (doTipo.length) {
+      return doTipo.find((c) => palavras(c.apelido).some((w) => doArquivo.has(w))) || doTipo[0];
+    }
+    if (!escolhida) throw new ErroImportacao('Escolha a conta ou o cartão deste arquivo.');
+    conferirTipo(resultado.tipoConta, escolhida);
+    return escolhida;
+  };
+  const montarPrevia = async (db, pv) => {
+    let conta = obter(db, 'contas', pv.conta_id);
+    if (!conta) conta = db.contas.find((c) => c.ativo) || null;
+    if (!conta) throw new ErroImportacao('Cadastre primeiro uma conta ou cartão.');
+    let resultado = await lerArquivo(pv.bytes, pv.nome, conta, pv.mapeamento, getDocument ? await getDocument() : null);
+    const certa = contaPara(db, resultado, conta.id, pv.nome);
+    if (certa.id !== conta.id) { conta = certa; resultado = await lerArquivo(pv.bytes, pv.nome, conta, pv.mapeamento, getDocument ? await getDocument() : null); }
+    pv.conta_id = conta.id;
+    pv.resultado = resultado;
+    pv.itens = await analisar(db, resultado, conta);
+    const repetido = db.documentos.filter((d) => d.hash && d.hash === pv.hash && d.status !== 'desfeito').at(-1);
+    return {
+      token: pv.token, nome_arquivo: pv.nome, formato: resultado.formato, tipo_documento: tipoDocumento(resultado),
+      conta_id: conta.id, conta: conta.apelido, conta_trocada: pv.conta_pedida && pv.conta_pedida !== conta.id ? true : undefined,
+      ja_importado_em: repetido ? repetido.importado_em : null,
+      conferencia: conferencia(resultado, pv.itens),
+      itens: pv.itens.map(({ chave, ...x }) => x),
+    };
+  };
+  rota('POST', '/api/importar/previa', async ({ db, form }) => {
+    if (!form.bytes || !form.bytes.length) throw erro(422, 'Arquivo vazio.');
+    if (form.bytes.length > 10 * 1024 * 1024) throw erro(413, 'Arquivo muito grande (máx. 10 MB).');
+    const token = ++seqPrevia;
+    const pv = { token, bytes: form.bytes, nome: form.nome || 'arquivo', hash: await sha256Hex(form.bytes),
+      conta_id: Number(form.conta_id) || null, conta_pedida: Number(form.conta_id) || null,
+      mapeamento: form.mapeamento ? JSON.parse(form.mapeamento) : null };
+    const out = await montarPrevia(db, pv);
+    previas.set(token, pv);
+    while (previas.size > 10) previas.delete(previas.keys().next().value);
+    return out;
+  }, { altera: false });
+  const pegarPrevia = (id) => {
+    const pv = previas.get(Number(id));
+    if (!pv) throw erro(410, 'Esta revisão expirou (o app foi bloqueado ou fechado). Escolha o arquivo de novo.');
+    return pv;
+  };
+  rota('PATCH', '/api/importar/previa/:token', async ({ db, p, json }) => {
+    const pv = pegarPrevia(p.token);
+    if (json.conta_id) { pv.conta_id = Number(json.conta_id); pv.conta_pedida = pv.conta_id; }
+    if (json.mapeamento) pv.mapeamento = json.mapeamento;
+    return montarPrevia(db, pv);
+  }, { altera: false });
+  rota('DELETE', '/api/importar/previa/:token', ({ p }) => { previas.delete(Number(p.token)); return { ok: true }; }, { altera: false });
+  rota('POST', '/api/importar/previa/:token/confirmar', async ({ db, p, json }) => {
+    const pv = pegarPrevia(p.token);
+    const conta = obter(db, 'contas', pv.conta_id);
+    // reanalisa: algo pode ter sido importado entre a prévia e a confirmação
+    const itens = await analisar(db, pv.resultado, conta);
+    const escolhas = new Map((json.itens || []).map((e) => [Number(e.i), {
+      incluir: e.incluir, data: e.data, valor: e.valor_centavos === undefined ? undefined : Number(e.valor_centavos), descricao: e.descricao,
+    }]));
+    const r = gravar(db, pv.resultado, conta, itens, escolhas, { mapeamento: pv.mapeamento, nome_arquivo: pv.nome, hash: pv.hash, quem: json.quem || null });
+    previas.delete(pv.token);
+    return r;
+  });
+  rota('GET', '/api/documentos', ({ db }) => db.documentos.slice(-50).reverse().map((d) => ({
+    id: d.id, nome_arquivo: d.nome_arquivo, formato: d.formato, tipo_documento: d.tipo_documento,
+    conta: (obter(db, 'contas', d.conta_id) || {}).apelido || null, periodo_inicio: d.periodo_inicio, periodo_fim: d.periodo_fim,
+    lidos: d.lidos, importados: d.importados, deixados_de_fora: (d.ignorados || []).length, status: d.status, avisos: d.avisos || [],
+    quem_importou: d.quem_importou, importado_em: d.importado_em, importacao_id: d.importacao_id,
+  })));
+
   // Desfazer uma importação: apaga os lançamentos que ela criou (os já existentes não foram tocados por ela).
   rota('DELETE', '/api/importacoes/:id', ({ db, p }) => {
     const imp = pegar(db, 'importacoes', p.id);
@@ -279,6 +365,7 @@ export function criarServidor(cofre, { getDocument } = {}) {
     db.saldos = db.saldos.filter((x) => x.importacao_id !== imp.id);
     db.previstos = db.previstos.filter((x) => x.importacao_id !== imp.id);
     remover(db, 'importacoes', imp.id);
+    for (const d of db.documentos) if (d.importacao_id === imp.id) { d.status = 'desfeito'; d.desfeito_em = agoraIso(); }
     return { removidos: ids.size };
   });
   rota('GET', '/api/importacoes', ({ db }) => db.importacoes.slice(-50).reverse().map((i) => ({

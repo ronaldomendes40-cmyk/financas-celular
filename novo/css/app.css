@@ -349,3 +349,10 @@ button.kpi { text-align: left; cursor: pointer; }
 .evolucao .trilho { height: 12px; display: block; }
 .evolucao .barra-mes { display: block; height: 12px; border-radius: 4px; background: var(--series-1); }
 .evolucao .sel { background: var(--surface-2); font-weight: 600; }
+.revisao .item-revisao { border-top: 1px solid var(--borda); padding: 4px 0; }
+.revisao .item-revisao .item { align-items: flex-start; gap: 10px; cursor: pointer; }
+.revisao input[type="checkbox"] { width: 22px; height: 22px; margin-top: 2px; flex: none; }
+.revisao .desc { white-space: normal; }
+.apagado { opacity: .55; }
+.botoes-revisao { position: sticky; bottom: 72px; background: var(--surface-1); padding: 8px 0; gap: 8px; }
+.revisao-doc h3 { font-size: 1rem; margin: 14px 0 4px; }

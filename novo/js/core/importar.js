@@ -1,19 +1,23 @@
-// Fluxo de importação: ler -> mascarar -> deduplicar -> gravar -> aplicar regras.
-// O arquivo só existe na memória durante a leitura; nada dele é guardado.
+// Fluxo de importação (Central de Importação do app novo):
+//   lerArquivo -> analisar (o que é novo, o que já existe, possível duplicidade) -> revisão na tela -> gravar.
+// O arquivo só existe na memória durante a leitura e a revisão; nada dele é guardado (só os dados do documento).
 import { estaPendente, inserir, obter } from './dados.js';
 import { chaveDedup, destinoLancamento } from './destino.js';
 import { lerCsv } from './importers/csv.js';
 import { lerOfx } from './importers/ofx.js';
 import { lerPdf } from './importers/pdf.js';
+import { ehXlsAntigo, ehZip, xlsxParaCsv } from './importers/xlsx.js';
 import { mascarar } from './masking.js';
 import { gerarParcelas, parcelaJaCriada } from './parcelas.js';
 import { ehSalario } from './previsao.js';
 import { classificarNovo } from './regras.js';
-import { agoraIso, ErroImportacao, normalizar } from './util.js';
+import { agoraIso, ErroImportacao, normalizar, sha256Hex } from './util.js';
 
 export function detectarFormato(nome, bytes) {
   const cab = new TextDecoder('latin1').decode(bytes.slice(0, 4096));
   if (cab.trimStart().startsWith('%PDF')) return 'pdf';
+  if (ehZip(bytes)) return 'xlsx';
+  if (ehXlsAntigo(bytes)) return 'xls';
   if (/OFXHEADER|<OFX>/i.test(cab)) return 'ofx';
   const ext = (nome || '').toLowerCase().split('.').pop();
   if (ext === 'ofx' || ext === 'qfx') return 'ofx';
@@ -24,7 +28,7 @@ export function detectarFormato(nome, bytes) {
 /**
  * Chave por transação.
  * OFX: FITID (único por conta); se repetido no arquivo, FITID+data+valor+ocorrência.
- * CSV/PDF: data + valor + descrição normalizada + nº da ocorrência no arquivo
+ * CSV/PDF/XLSX: data + valor + descrição normalizada + nº da ocorrência no arquivo
  * (duas compras idênticas no mesmo dia continuam sendo duas).
  */
 async function chaves(resultado, contaId) {
@@ -58,58 +62,161 @@ export function conferirTipo(tipoArquivo, conta) {
   );
 }
 
-export async function importar(db, bytes, nomeArquivo, contaId, mapeamento, getDocument) {
-  const conta = obter(db, 'contas', contaId);
-  if (!conta) throw new ErroImportacao('Escolha a conta/cartão deste extrato.');
+/** Lê o arquivo (sem gravar nada). Planilha .xlsx vira CSV e segue pelo leitor de CSV. */
+export async function lerArquivo(bytes, nomeArquivo, conta, mapeamento, getDocument) {
   const formato = detectarFormato(nomeArquivo, bytes);
   let resultado;
+  if (formato === 'xls') {
+    throw new ErroImportacao('Planilha .xls (formato antigo do Excel) não é lida. Abra no Excel ou no Google Planilhas e salve como .xlsx ou .csv.');
+  }
   if (formato === 'ofx') resultado = lerOfx(bytes);
-  else if (formato === 'pdf') resultado = await lerPdf(bytes, getDocument);
-  else resultado = lerCsv(bytes, mapeamento || conta.csv_mapeamento || null, conta.tipo, conta.apelido);
-  conferirTipo(resultado.tipoConta, conta);
-  if (formato === 'csv' && mapeamento) conta.csv_mapeamento = mapeamento;
+  else if (formato === 'pdf') resultado = await lerPdf(bytes.slice(), getDocument); // o pdf.js consome o buffer: guarda o original para reler
+  else {
+    const texto = formato === 'xlsx' ? new TextEncoder().encode(await xlsxParaCsv(bytes)) : bytes;
+    resultado = lerCsv(texto, mapeamento || conta.csv_mapeamento || null, conta.tipo, conta.apelido);
+  }
+  resultado.formato = formato;
+  return resultado;
+}
 
+const diasEntre = (a, b) => Math.abs(Date.parse(a) - Date.parse(b)) / 86400000;
+
+/**
+ * O que acontece com cada transação lida, ANTES de gravar:
+ * - ja_existe: mesma chave já gravada, ou veio por outro arquivo (mesma data e valor), ou é parcela que o app já
+ *   tinha criado. Nunca é gravada de novo (e nada do que existe muda).
+ * - possivel_duplicidade: mesmo valor na mesma conta, até 3 dias de diferença, de um lançamento que não casou
+ *   pelas regras acima (ex.: digitado à mão). Por padrão NÃO é importada, mas você pode marcar.
+ * - ignorado_antes: você desmarcou esta mesma transação numa importação anterior. Por padrão fica de fora.
+ * - novo.
+ */
+export async function analisar(db, resultado, conta) {
   const ks = await chaves(resultado, conta.id);
   const existentes = new Set(db.lancamentos.map((l) => l.chave_dedup).filter(Boolean));
-  const imp = inserir(db, 'importacoes', {
-    criado_em: agoraIso(), formato, conta_id: conta.id, lidos: resultado.transacoes.length, existentes: 0, novos: 0,
+  const ignorados = new Set(db.documentos.filter((d) => d.conta_id === conta.id && d.status !== 'desfeito')
+    .flatMap((d) => (d.ignorados || []).map((x) => x.chave)));
+  const outroFormato = mesmoLancamentoEmOutroFormato(db, conta.id, resultado.formato);
+  const jaCriada = parcelaJaCriada(db, conta.id, { aplicar: false });
+  const candidatos = db.lancamentos.filter((l) => l.conta_id === conta.id && l.origem !== 'parcela');
+  const usados = new Set();
+  return resultado.transacoes.map((t, i) => {
+    const descricao = mascarar(t.descricao).slice(0, 300);
+    const item = { i, data: t.data, valor: t.valor, descricao, tipo_transacao: mascarar(t.tipoTransacao) || null, chave: ks[i], situacao: 'novo', motivo: null };
+    if (existentes.has(ks[i])) return { ...item, situacao: 'ja_existe', motivo: 'já importado antes' };
+    existentes.add(ks[i]);
+    if (jaCriada(t, descricao)) return { ...item, situacao: 'ja_existe', parcela_criada: true, motivo: 'parcela que o app já tinha criado (recebe a data e o valor da fatura)' };
+    if (outroFormato(t)) return { ...item, situacao: 'ja_existe', motivo: 'já veio por outro arquivo (mesma data e valor)' };
+    if (ignorados.has(ks[i])) return { ...item, situacao: 'ignorado_antes', motivo: 'você deixou de fora numa importação anterior' };
+    const parecido = candidatos.find((l) => !usados.has(l.id) && (l.tipo === 'entrada' ? l.valor_centavos : -l.valor_centavos) === t.valor
+      && diasEntre(l.data, t.data) <= 3);
+    if (parecido) {
+      usados.add(parecido.id);
+      return { ...item, situacao: 'possivel_duplicidade', parecido_id: parecido.id,
+        motivo: `parecido com "${parecido.descricao}" de ${parecido.data.split('-').reverse().join('/')}${parecido.origem === 'manual' ? ' (digitado)' : ''}` };
+    }
+    return item;
   });
-  let porRegra = 0, pendentes = 0, novos = 0;
-  const outroFormato = mesmoLancamentoEmOutroFormato(db, conta.id, formato);
+}
+
+const incluiPorPadrao = (situacao) => situacao === 'novo';
+
+/** Conferência mostrada na revisão: o que foi lido, somas, período e avisos do leitor. */
+export function conferencia(resultado, itens) {
+  const datas = itens.map((x) => x.data).sort();
+  const por = (s) => itens.filter((x) => x.situacao === s).length;
+  const avisos = [...(resultado.avisos || [])];
+  return {
+    lidos: itens.length, ignorados_pelo_leitor: resultado.ignorados || 0,
+    entradas: itens.filter((x) => x.valor > 0).reduce((a, x) => a + x.valor, 0),
+    saidas: -itens.filter((x) => x.valor < 0).reduce((a, x) => a + x.valor, 0),
+    periodo_inicio: datas[0] || null, periodo_fim: datas.at(-1) || null,
+    novos: por('novo'), ja_existem: por('ja_existe'), possiveis_duplicidades: por('possivel_duplicidade'), ignorados_antes: por('ignorado_antes'),
+    saldo: resultado.saldo ? { data: resultado.saldo.data, valor_centavos: resultado.saldo.valor } : null,
+    futuros: (resultado.futuros || []).length, previstos: (resultado.previstos || []).length,
+    avisos, divergencia: avisos.some((a) => /^ATEN[ÇC][ÃA]O/i.test(a)),
+  };
+}
+
+export function tipoDocumento(resultado) {
+  if (resultado.formato === 'xlsx' || resultado.formato === 'csv') return resultado.tipoConta === 'cartao' ? 'fatura_cartao' : 'planilha';
+  return resultado.tipoConta === 'cartao' ? 'fatura_cartao' : 'extrato_conta';
+}
+
+/**
+ * Grava o que foi aprovado na revisão. escolhas: Map(i -> {incluir, data, valor, descricao}) ou null (padrão:
+ * importa os novos). Itens já existentes nunca são gravados. Os desmarcados ficam no documento como
+ * "ignorados pelo usuário" (não são apagados: na próxima importação do mesmo arquivo já vêm desmarcados).
+ * A chave de dedup é sempre a da transação ORIGINAL (corrigir data/valor/descrição não faz a próxima importação
+ * do mesmo arquivo trazer o item de novo).
+ */
+export function gravar(db, resultado, conta, itens, escolhas = null, meta = {}) {
+  if (resultado.formato === 'csv' || resultado.formato === 'xlsx') { if (meta.mapeamento) conta.csv_mapeamento = meta.mapeamento; }
+  const imp = inserir(db, 'importacoes', {
+    criado_em: agoraIso(), formato: resultado.formato, conta_id: conta.id, lidos: itens.length, existentes: 0, novos: 0,
+  });
+  const conf = conferencia(resultado, itens);
+  const doc = inserir(db, 'documentos', {
+    nome_arquivo: meta.nome_arquivo || null, formato: resultado.formato, hash: meta.hash || null, tipo_documento: tipoDocumento(resultado),
+    conta_id: conta.id, periodo_inicio: conf.periodo_inicio, periodo_fim: conf.periodo_fim, lidos: itens.length,
+    importados: 0, ignorados: [], status: conf.divergencia ? 'com_divergencia' : 'importado', avisos: conf.avisos,
+    quem_importou: meta.quem || null, importado_em: agoraIso(), importacao_id: imp.id,
+  });
   const jaCriada = parcelaJaCriada(db, conta.id);
+  let porRegra = 0, pendentes = 0, novos = 0, corrigidos = 0;
   const inseridos = [];
-  resultado.transacoes.forEach((t, i) => {
-    const chave = ks[i];
-    if (existentes.has(chave)) return; // já existe: NÃO mexe em nada
-    const desc = mascarar(t.descricao).slice(0, 300);
-    if (jaCriada(t, desc)) return;     // parcela que o app já tinha criado a partir da fatura anterior
-    if (outroFormato(t)) return;       // mesma data e valor já vieram por outro arquivo (ex.: CSV e depois o PDF da fatura)
-    existentes.add(chave);
+  for (const it of itens) {
+    const t = resultado.transacoes[it.i];
+    if (it.situacao === 'ja_existe') { if (it.parcela_criada) jaCriada(t, it.descricao); continue; }
+    const e = escolhas ? escolhas.get(it.i) : null;
+    const incluir = e && typeof e.incluir === 'boolean' ? e.incluir : incluiPorPadrao(it.situacao) || !escolhas;
+    if (!incluir) {
+      doc.ignorados.push({ chave: it.chave, data: it.data, valor: it.valor, descricao: it.descricao });
+      continue;
+    }
+    let { data, valor, descricao } = it;
+    if (e) {
+      if (e.data && /^\d{4}-\d{2}-\d{2}$/.test(e.data)) data = e.data;
+      if (Number.isInteger(e.valor) && e.valor !== 0) valor = e.valor;
+      if (e.descricao && e.descricao.trim()) descricao = mascarar(e.descricao.trim()).slice(0, 300);
+    }
+    const corrigido = data !== it.data || valor !== it.valor || descricao !== it.descricao;
+    if (corrigido) corrigidos++;
     const l = inserir(db, 'lancamentos', {
-      data: t.data, valor_centavos: Math.abs(t.valor), tipo: t.valor > 0 ? 'entrada' : 'saida',
-      descricao: desc, tipo_transacao: mascarar(t.tipoTransacao) || null, destino: destinoLancamento(desc, t.data, t.tipoTransacao),
-      categoria_id: null, pessoa_id: null, motivo: null, conta_id: conta.id, origem: formato,
-      fitid: t.fitid || null, chave_dedup: chave, importacao_id: imp.id, classificado_por: null, criado_em: agoraIso(),
+      data, valor_centavos: Math.abs(valor), tipo: valor > 0 ? 'entrada' : 'saida',
+      descricao, descricao_original: it.descricao, tipo_transacao: it.tipo_transacao, destino: destinoLancamento(descricao, data, t.tipoTransacao),
+      categoria_id: null, pessoa_id: null, motivo: null, conta_id: conta.id, origem: resultado.formato,
+      fitid: t.fitid || null, chave_dedup: it.chave, importacao_id: imp.id, documento_id: doc.id, corrigido_na_revisao: corrigido || undefined,
+      classificado_por: null, criado_em: agoraIso(),
     });
     if (classificarNovo(db, l)) porRegra++;
     if (estaPendente(db, l)) pendentes++;
     inseridos.push(l);
     novos++;
-  });
-  // Compra parcelada ("LOJA 05/10"): cria as parcelas dos próximos meses, com a mesma classificação.
+  }
+  // Compra parcelada ("LOJA 05/10"): cria as parcelas dos outros meses, com a mesma classificação.
   let parcelasCriadas = 0;
   for (const l of inseridos) parcelasCriadas += gerarParcelas(db, l, imp.id);
   imp.novos = novos;
   imp.existentes = imp.lidos - novos;
-  const avisos = [...resultado.avisos];
+  doc.importados = novos;
+  const avisos = [...conf.avisos];
   const { saldo, previstos: doExtrato } = guardarSaldoEFuturos(db, conta, resultado, imp.id);
   const doArquivo = guardarPrevistosDoArquivo(db, conta, resultado, imp.id, avisos);
-  const previstos = doExtrato + doArquivo;
   return {
-    saldo, previstos, parcelas_criadas: parcelasCriadas,
-    importacao_id: imp.id, formato, conta: conta.apelido, lidos: imp.lidos, existentes: imp.existentes,
-    novos, classificados_por_regra: porRegra, pendentes, ignorados: resultado.ignorados, avisos,
+    saldo, previstos: doExtrato + doArquivo, parcelas_criadas: parcelasCriadas, documento_id: doc.id,
+    importacao_id: imp.id, formato: resultado.formato, conta: conta.apelido, lidos: imp.lidos, existentes: itens.filter((x) => x.situacao === 'ja_existe').length,
+    novos, deixados_de_fora: doc.ignorados.length, corrigidos, classificados_por_regra: porRegra, pendentes, ignorados: resultado.ignorados, avisos,
   };
+}
+
+/** Importação direta (sem revisão): importa tudo que não existe. Usada pelos testes e por /api/importar. */
+export async function importar(db, bytes, nomeArquivo, contaId, mapeamento, getDocument) {
+  const conta = obter(db, 'contas', contaId);
+  if (!conta) throw new ErroImportacao('Escolha a conta/cartão deste extrato.');
+  const resultado = await lerArquivo(bytes, nomeArquivo, conta, mapeamento, getDocument);
+  conferirTipo(resultado.tipoConta, conta);
+  const itens = await analisar(db, resultado, conta);
+  return gravar(db, resultado, conta, itens, null, { mapeamento, nome_arquivo: nomeArquivo, hash: await sha256Hex(bytes) });
 }
 
 /**
