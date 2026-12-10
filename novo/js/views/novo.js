@@ -15,6 +15,7 @@ export async function viewNovo(main) {
   const conta = h('select', {}, h('option', { value: '' }, '— Nenhuma / dinheiro —'),
     contas.filter((c) => c.ativo).map((c) => h('option', { value: c.id }, c.apelido)));
   const pessoaSel = seletorPessoa(pessoas, null);
+  const respSel = seletorPessoa(pessoas.filter((p) => p.tipo !== 'empresa'), null, { rotulo: 'Quem comprou', vazio: '— Não informado —' });
   const catWrap = h('label', { class: 'campo' }, 'Categoria');
   let catSel;
   const trocarCategorias = () => {
@@ -47,7 +48,7 @@ export async function viewNovo(main) {
           method: 'POST',
           json: {
             data: data.value, valor_centavos: v, tipo, descricao: descricao.value.trim(),
-            categoria_id: catSel.value ? Number(catSel.value) : null, pessoa_id: pessoaSel.valor(),
+            categoria_id: catSel.value ? Number(catSel.value) : null, pessoa_id: pessoaSel.valor(), responsavel_id: respSel.valor(),
             motivo: motivo.value.trim() || null, conta_id: conta.value ? Number(conta.value) : null,
           },
         });
@@ -64,7 +65,8 @@ export async function viewNovo(main) {
     h('label', { class: 'campo cresce' }, 'Data', data)),
   h('label', { class: 'campo' }, 'Descrição', descricao),
   catWrap,
-  h('label', { class: 'campo' }, 'Pessoa', pessoaSel),
+  h('label', { class: 'campo' }, 'Para quem (beneficiário)', pessoaSel),
+  h('label', { class: 'campo' }, 'Quem comprou (opcional)', respSel),
   h('label', { class: 'campo' }, 'Motivo', motivo),
   h('label', { class: 'campo' }, 'Conta / cartão', conta),
   msg,

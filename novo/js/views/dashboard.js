@@ -13,15 +13,17 @@ export async function viewDashboard(main) {
   const mudarMes = (m) => { mesSel = m; main.replaceChildren(); viewDashboard(main); };
   const desenhar = async () => {
     corpo.replaceChildren(carregando());
-    let d, p = null;
+    let d, p = null, ind = null;
     try {
-      [d, p] = await Promise.all([
+      [d, p, ind] = await Promise.all([
         api('/api/dashboard', { params: { mes: mesSel } }),
         mesSel === mesAtual() ? api('/api/previsao').catch(() => null) : null,
+        api('/api/indicadores', { params: { mes: mesSel } }).catch(() => null),
       ]);
     } catch (e) { corpo.replaceChildren(erroBox(e)); return; }
     const hoje = mesSel === mesAtual() ? new Date().getDate() : null;
     corpo.replaceChildren(...[
+      ind ? atalhos(ind) : null,
       p ? situacaoHoje(p) : null,
       resultadoDoMes(d),
       contaMesAMes(d.historico, p),
@@ -206,4 +208,20 @@ async function detalhe(fatia, tipo, redesenhar, sentido = 'saida') {
       h('div', { class: 'desc' }, l.descricao),
       h('div', { class: 'sec pequeno' }, [dataBr(l.data), l.categoria, l.pessoa].filter(Boolean).join(' · '))),
     h('span', { class: 'num' }, moeda(l.valor_centavos))))))));
+}
+
+/** App novo: atalhos para Fluxo do dinheiro, A identificar e a visão de cada pessoa, e indicadores do mês. */
+function atalhos(ind) {
+  const nm = nomeMes(ind.mes);
+  return h('section', { class: 'card atalhos' },
+    h('div', { class: 'grade-atalhos' },
+      h('a', { class: 'atalho', href: `#/fluxo?mes=${ind.mes}` }, h('b', {}, 'Fluxo do dinheiro'), h('span', { class: 'sec pequeno' }, `o saldo da conta dia a dia em ${nm}`)),
+      h('a', { class: `atalho${ind.a_identificar ? ' alerta' : ''}`, href: '#/identificar' }, h('b', {}, `A identificar (${ind.a_identificar})`),
+        h('span', { class: 'sec pequeno' }, ind.a_identificar ? 'para quem foi, categoria, motivo' : 'tudo identificado'))),
+    ind.pessoas.length ? h('div', { class: 'chips-pessoas' }, h('span', { class: 'sec pequeno' }, 'Ver por pessoa:'),
+      ind.pessoas.map((x) => h('a', { class: 'chip-pessoa', href: `#/pessoa?id=${x.id}&mes=${ind.mes}` }, x.nome))) : null,
+    h('ul', { class: 'indicadores' },
+      h('li', { class: 'linha entre' }, h('span', {}, `Juros, IOF e tarifas em ${nm}`), h('b', { class: `num${ind.encargos ? ' neg' : ''}` }, moeda(ind.encargos))),
+      h('li', { class: 'linha entre' }, h('span', {}, `Parcelas do cartão que ainda vão vir (${ind.parcelas_futuras_qtd})`), h('b', { class: 'num' }, moeda(ind.parcelas_futuras))),
+      ind.sem_quem_comprou ? h('li', { class: 'linha entre' }, h('span', {}, 'Gastos sem "quem comprou" (opcional)'), h('b', { class: 'num' }, String(ind.sem_quem_comprou))) : null));
 }

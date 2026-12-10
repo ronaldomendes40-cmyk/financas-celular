@@ -1,11 +1,15 @@
 // "API" local: as telas chamam os mesmos caminhos (/api/...) da versão com servidor, mas
 // quem responde é este módulo, dentro do aparelho. Toda alteração é gravada criptografada.
-import { categoriaTransferencia, estaPendente, inserir, lancamentoOut, nomeCategoria, obter, remover } from './dados.js';
+import { categoriaTransferencia, estaPendente, inserir, lancamentoOut, nomeCategoria, obter, remover, tipoPessoaPadrao, TIPOS_PESSOA } from './dados.js';
 import { destino, destinoLancamento } from './destino.js';
 import { exportarCsv } from './exportar.js';
 import { importar } from './importar.js';
 import { mascarar } from './masking.js';
-import { propagarClassificacao, somaMesesData } from './parcelas.js';
+import { marcaParcela, propagarClassificacao, somaMesesData } from './parcelas.js';
+import { apagarExemplo, carregarExemplo, temExemplo } from './exemplo.js';
+import { fluxoDoMes } from './fluxo.js';
+import { resumoPessoa } from './pessoa.js';
+import { indiceHistorico, sugerir, sugestaoOut } from './sugestoes.js';
 import { detalhe, intervaloMes, resumo } from './painel.js';
 import { ehSalario, previsao, previstosRealizados } from './previsao.js';
 import * as regras from './regras.js';
@@ -22,7 +26,11 @@ export class ErroHttp extends Error {
   }
 }
 const erro = (status, detail, extra = {}) => new ErroHttp(status, { detail, ...extra });
-const MAX_REPETIR = 36; // previsto que se repete todo mês: até 3 anos
+const MAX_REPETIR = 36;
+// juros, IOF, multas, tarifas e encargos (despesas financeiras)
+const PADRAO_ENCARGO = /\b(JUROS|IOF|MULTA|TARIFA|ENCARGO\w*|MORA)\b/;
+const CAMPOS_IDENTIFICACAO = ['categoria_id', 'pessoa_id', 'responsavel_id', 'motivo'];
+const ROTULO_CAMPO = { categoria_id: 'Categoria', pessoa_id: 'Para quem', responsavel_id: 'Quem comprou', motivo: 'Motivo' }; // previsto que se repete todo mês: até 3 anos
 
 // ---- validação simples -------------------------------------------------------------
 function texto(v, nome, { min = 1, max = 300, opcional = false } = {}) {
@@ -90,17 +98,19 @@ export function criarServidor(cofre, { getDocument } = {}) {
   rota('POST', '/api/apagar-tudo', async () => { await cofre.apagarTudo(); return { ok: true }; }, { publica: true, altera: false });
 
   // ---- pessoas ----
-  const pessoaOut = (p) => ({ id: p.id, nome: p.nome, ativo: p.ativo });
+  const pessoaOut = (p) => ({ id: p.id, nome: p.nome, ativo: p.ativo, tipo: p.tipo || tipoPessoaPadrao(p.nome) });
   rota('GET', '/api/pessoas', ({ db }) => db.pessoas.map(pessoaOut));
   rota('POST', '/api/pessoas', ({ db, json }) => {
     const nome = texto(json.nome, 'Nome', { max: 60 });
     nomeUnico(db, 'pessoas', 'nome', nome);
-    return pessoaOut(inserir(db, 'pessoas', { nome, ativo: true }));
+    const tipo = json.tipo === undefined ? 'pessoa' : umDe(json.tipo, TIPOS_PESSOA, 'Tipo');
+    return pessoaOut(inserir(db, 'pessoas', { nome, ativo: true, tipo }));
   });
   rota('PATCH', '/api/pessoas/:id', ({ db, json, p }) => {
     const pe = pegar(db, 'pessoas', p.id);
     if ('nome' in json) { const nome = texto(json.nome, 'Nome', { max: 60 }); nomeUnico(db, 'pessoas', 'nome', nome, pe.id); pe.nome = nome; }
     if ('ativo' in json) pe.ativo = !!json.ativo;
+    if ('tipo' in json) pe.tipo = umDe(json.tipo, TIPOS_PESSOA, 'Tipo');
     return pessoaOut(pe);
   });
 
@@ -164,7 +174,9 @@ export function criarServidor(cofre, { getDocument } = {}) {
     const data = dataIso(json.data);
     const categoria_id = refId(db, 'categorias', json.categoria_id, 'Categoria');
     const pessoa_id = refId(db, 'pessoas', json.pessoa_id, 'Pessoa');
+    const responsavel_id = refId(db, 'pessoas', json.responsavel_id, 'Responsável');
     const l = inserir(db, 'lancamentos', {
+      responsavel_id,
       data, valor_centavos: inteiroPositivo(json.valor_centavos, 'Valor'), tipo: umDe(json.tipo, ['entrada', 'saida'], 'Tipo'),
       descricao: desc, tipo_transacao: null, destino: destino(desc, data), categoria_id, pessoa_id,
       motivo: mascarar(texto(json.motivo, 'Motivo', { opcional: true })), conta_id: refId(db, 'contas', json.conta_id, 'Conta'),
@@ -184,11 +196,24 @@ export function criarServidor(cofre, { getDocument } = {}) {
     if (conteudo.includes('descricao')) l.descricao = mascarar(texto(json.descricao, 'Descrição'));
     if (conteudo.length) l.destino = destinoLancamento(l.descricao, l.data, l.tipo_transacao);
     let regra = null, parcelas = 0;
-    if (['categoria_id', 'pessoa_id', 'motivo'].some((k) => k in json)) {
+    if (CAMPOS_IDENTIFICACAO.some((k) => k in json)) {
+      const antes = Object.fromEntries(CAMPOS_IDENTIFICACAO.map((k) => [k, l[k] ?? null]));
+      const jaIdentificado = !estaPendente(db, l);
       if ('categoria_id' in json) l.categoria_id = refId(db, 'categorias', json.categoria_id, 'Categoria');
       if ('pessoa_id' in json) l.pessoa_id = refId(db, 'pessoas', json.pessoa_id, 'Pessoa');
+      if ('responsavel_id' in json) l.responsavel_id = refId(db, 'pessoas', json.responsavel_id, 'Responsável');
       if ('motivo' in json) l.motivo = mascarar(texto(json.motivo, 'Motivo', { opcional: true }));
       l.classificado_por = l.categoria_id || l.pessoa_id ? 'manual' : null;
+      // histórico de cada correção (nunca apagado): antes, depois, quem, quando e o motivo da correção
+      const quem = texto(json.quem, 'Quem', { max: 60, opcional: true });
+      const porque = texto(json.motivo_correcao, 'Motivo da correção', { opcional: true });
+      let mudou = false;
+      for (const k of CAMPOS_IDENTIFICACAO) {
+        if ((l[k] ?? null) === antes[k]) continue;
+        mudou = true;
+        inserir(db, 'historico', { lancamento_id: l.id, campo: k, antes: antes[k], depois: l[k] ?? null, quem, quando: agoraIso(), motivo: porque });
+      }
+      if (mudou && jaIdentificado) l.revisado = true;
       regra = regras.salvarRegraDe(db, l);
       parcelas = propagarClassificacao(db, l);
     }
@@ -196,6 +221,19 @@ export function criarServidor(cofre, { getDocument } = {}) {
       lancamento: lancamentoOut(db, l), regra_id: regra ? regra.id : null, parcelas,
       similares: regra ? regras.candidatos(db, regra, l.id).length : 0,
     };
+  });
+  rota('GET', '/api/lancamentos/:id/historico', ({ db, p }) => {
+    pegar(db, 'lancamentos', p.id);
+    const nomeDe = (campo, v) => {
+      if (v === null) return null;
+      if (campo === 'categoria_id') return nomeCategoria(db, v);
+      if (campo === 'pessoa_id' || campo === 'responsavel_id') return (obter(db, 'pessoas', v) || {}).nome || null;
+      return v;
+    };
+    return db.historico.filter((x) => x.lancamento_id === Number(p.id)).sort((a, b) => b.id - a.id).map((x) => ({
+      id: x.id, campo: ROTULO_CAMPO[x.campo] || x.campo, antes: nomeDe(x.campo, x.antes), depois: nomeDe(x.campo, x.depois),
+      quem: x.quem, quando: x.quando, motivo: x.motivo,
+    }));
   });
   rota('DELETE', '/api/lancamentos/:id', ({ db, p }) => {
     pegar(db, 'lancamentos', p.id);
@@ -317,6 +355,45 @@ export function criarServidor(cofre, { getDocument } = {}) {
     for (const y of apagar) remover(db, 'previstos', y.id);
     return { ok: true, apagados: apagar.length };
   });
+  // ---- app novo (Etapa 2): identificação, fluxo do mês, pessoa, indicadores, exemplos ----
+  rota('GET', '/api/identificar', ({ db }) => {
+    const indice = indiceHistorico(db);
+    const itens = db.lancamentos.filter((l) => estaPendente(db, l))
+      .sort((a, b) => b.data.localeCompare(a.data) || b.id - a.id)
+      .map((l) => {
+        const sug = sugestaoOut(db, sugerir(db, l, indice));
+        return { ...lancamentoOut(db, l), status: sug ? 'sugerido' : 'pendente', sugestao: sug };
+      });
+    return { itens, total: itens.length, sugeridos: itens.filter((x) => x.sugestao).length };
+  });
+  rota('GET', '/api/fluxo', ({ db, params }) => { intervaloMes(params.mes); return fluxoDoMes(db, params.mes, hojeLocal()); });
+  rota('GET', '/api/pessoas/:id/resumo', ({ db, p, params }) => {
+    intervaloMes(params.mes);
+    try { return resumoPessoa(db, Number(p.id), params.mes, hojeLocal()); } catch (e) { throw erro(e.status || 422, e.message); }
+  });
+  rota('GET', '/api/indicadores', ({ db, params }) => {
+    intervaloMes(params.mes);
+    const hoje = hojeLocal();
+    const doMes = db.lancamentos.filter((l) => l.data.slice(0, 7) === params.mes);
+    const encargos = doMes.filter((l) => l.tipo === 'saida' && PADRAO_ENCARGO.test(normalizar(`${l.tipo_transacao || ''} ${l.descricao}`)));
+    const parcelasFuturas = db.lancamentos.filter((l) => l.tipo === 'saida' && l.data > hoje && marcaParcela(l.descricao)
+      && (obter(db, 'contas', l.conta_id) || {}).tipo === 'cartao');
+    const consumo = (l) => { const c = obter(db, 'categorias', l.categoria_id); return !(c && c.ignorar_dashboard); };
+    return {
+      mes: params.mes,
+      encargos: encargos.reduce((a, l) => a + l.valor_centavos, 0), encargos_qtd: encargos.length,
+      encargos_ids: encargos.map((l) => l.id),
+      parcelas_futuras: parcelasFuturas.reduce((a, l) => a + l.valor_centavos, 0), parcelas_futuras_qtd: parcelasFuturas.length,
+      a_identificar: db.lancamentos.filter((l) => estaPendente(db, l)).length,
+      sem_quem_comprou: doMes.filter((l) => l.tipo === 'saida' && consumo(l) && !estaPendente(db, l) && !l.responsavel_id && l.origem !== 'parcela').length,
+      pessoas: db.pessoas.filter((x) => x.ativo && (x.tipo || tipoPessoaPadrao(x.nome)) !== 'empresa').map(pessoaOut),
+    };
+  });
+  rota('GET', '/api/exemplo', ({ db }) => ({ tem: temExemplo(db), pode_carregar: !db.lancamentos.some((l) => !l.exemplo) }), { altera: false });
+  rota('POST', '/api/exemplo', ({ db }) => {
+    try { return carregarExemplo(db, hojeLocal()); } catch (e) { throw erro(e.status || 422, e.message); }
+  });
+  rota('DELETE', '/api/exemplo', ({ db }) => apagarExemplo(db));
   rota('POST', '/api/saldos', ({ db, json }) => {
     const conta = obter(db, 'contas', json.conta_id);
     if (!conta || conta.tipo !== 'conta') throw erro(422, 'Escolha uma conta corrente.');

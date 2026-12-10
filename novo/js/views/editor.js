@@ -18,10 +18,14 @@ export function selectCategoria(categorias, tipo, valor) {
   return sel;
 }
 
-export function seletorPessoa(pessoas, valor) {
+/** Quem está usando o celular (vai para o histórico de correções). */
+export const quemUsa = () => localStorage.getItem('novo-quem') || null;
+const SITUACAO = { pendente: 'A identificar', sugerido: 'Sugerido', confirmado: 'Confirmado', revisado: 'Revisado' };
+
+export function seletorPessoa(pessoas, valor, { rotulo = 'Para quem', vazio = '— Escolha (pendente) —' } = {}) {
   // Lista suspensa (setinha ▾) com as pessoas cadastradas, na ordem do cadastro.
-  const sel = h('select', { 'aria-label': 'Pessoa' },
-    h('option', { value: '' }, '— Escolha (pendente) —'),
+  const sel = h('select', { 'aria-label': rotulo },
+    h('option', { value: '' }, vazio),
     pessoas.filter((p) => p.ativo || p.id === valor)
       .map((p) => h('option', { value: p.id, selected: p.id === valor }, p.nome)));
   sel.valor = () => (sel.value ? Number(sel.value) : null);
@@ -35,6 +39,8 @@ export async function abrirEditor(l, aoMudar) {
 
   const catSel = selectCategoria(categorias, tipo, l.categoria_id);
   const pessoaSel = seletorPessoa(pessoas, l.pessoa_id);
+  const familia = pessoas.filter((p) => p.tipo !== 'empresa');
+  const respSel = seletorPessoa(familia, l.responsavel_id, { rotulo: 'Quem comprou', vazio: '— Não informado —' });
   const motivo = h('input', { type: 'text', value: l.motivo || '', maxlength: 300, placeholder: 'Ex.: presente de aniversário' });
   const msg = h('p', { class: 'erro', role: 'alert' });
 
@@ -57,7 +63,9 @@ export async function abrirEditor(l, aoMudar) {
       const corpo = {
         categoria_id: catSel.value ? Number(catSel.value) : null,
         pessoa_id: pessoaSel.valor(),
+        responsavel_id: respSel.valor(),
         motivo: motivo.value.trim() || null,
+        quem: quemUsa(),
       };
       if (manual) {
         const v = lerValor(camposManual.valor.value);
@@ -81,14 +89,17 @@ export async function abrirEditor(l, aoMudar) {
     h('div', { class: 'linha entre' },
       h('strong', { class: 'cresce' }, l.descricao),
       h('span', { class: `num ${l.tipo === 'entrada' ? 'entrada-tx' : ''}` }, `${l.tipo === 'entrada' ? '+' : '−'} ${moeda(l.valor_centavos)}`)),
-    h('div', { class: 'sec pequeno' }, [dataBr(l.data), l.tipo_transacao, l.conta, origemTexto(l.origem)].filter(Boolean).join(' · '))),
+    h('div', { class: 'sec pequeno' }, [dataBr(l.data), l.tipo_transacao, l.conta, origemTexto(l.origem)].filter(Boolean).join(' · ')),
+    l.status ? h('div', { class: 'sec pequeno' }, h('span', { class: `etiqueta st-${l.status}` }, SITUACAO[l.status] || l.status)) : null),
   ...blocoManual,
   h('label', { class: 'campo' }, 'Categoria', catSel),
-  h('label', { class: 'campo' }, 'Pessoa', pessoaSel),
+  h('label', { class: 'campo' }, 'Para quem (beneficiário)', pessoaSel),
+  h('label', { class: 'campo' }, 'Quem comprou (opcional)', respSel),
   h('label', { class: 'campo' }, 'Motivo (opcional)', motivo),
   msg,
   h('button', { class: 'btn primario bloco', type: 'submit' }, 'Salvar'),
-  h('p', { class: 'sec pequeno' }, 'Ao salvar, esta classificação vira regra para o mesmo destino: próximas importações já vêm classificadas.'),
+  h('p', { class: 'sec pequeno' }, 'Ao salvar, esta identificação vira regra para o mesmo estabelecimento: as próximas importações já vêm identificadas.'),
+  h('button', { class: 'btn link', type: 'button', onclick: () => verHistorico(l) }, 'Histórico de correções'),
   h('button', {
     class: 'btn link perigo', type: 'button',
     onclick: async () => {
@@ -152,4 +163,16 @@ export async function abrirPrevia(lancamentoId, aoMudar) {
     h('p', { class: 'sec' }, `Destino: ${p.regra.destino}`),
     lista, h('div', { class: 'card' }, btn,
       h('p', { class: 'sec pequeno centro' }, 'Você poderá desfazer logo em seguida ou em Cadastros › Regras.'))));
+}
+
+async function verHistorico(l) {
+  let hs;
+  try { hs = await api(`/api/lancamentos/${l.id}/historico`); } catch (e) { toast(e.message); return; }
+  const quando = (iso) => new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+  abrirSheet('Histórico de correções', h('div', {},
+    h('p', { class: 'sec pequeno' }, l.descricao),
+    hs.length ? h('ul', { class: 'lista' }, hs.map((x) => h('li', { class: 'item' }, h('div', { class: 'cresce' },
+      h('div', {}, `${x.campo}: ${x.antes || '(vazio)'} → ${x.depois || '(vazio)'}`),
+      h('div', { class: 'sec pequeno' }, [quando(x.quando), x.quem ? `por ${x.quem}` : null, x.motivo].filter(Boolean).join(' · '))))))
+      : h('p', { class: 'vazio' }, 'Nenhuma correção ainda.')));
 }

@@ -1,7 +1,13 @@
 // Modelo de dados em memória (o cofre persiste tudo criptografado).
 // Dinheiro sempre em centavos inteiros e positivos; o sentido fica em `tipo`.
 
-export const PESSOAS = ['Sarah', 'Ronaldo', 'Lucas', 'Isabela', 'Todos'];
+// App novo (Etapa 1, decisões do usuário): pessoas da família + "Todos" (despesa compartilhada da casa)
+// + VW como EMPRESA (reembolsos/despesas corporativas; nunca é renda nem responsável pelo consumo).
+// No lançamento, `pessoa_id` = BENEFICIÁRIO ("para quem foi") e `responsavel_id` = quem fez a compra.
+export const PESSOAS = ['Ronaldo', 'Sarah', 'Lucas', 'Isabela', 'Todos'];
+export const EMPRESAS = ['VW'];
+export const TIPOS_PESSOA = ['pessoa', 'todos', 'empresa'];
+export const tipoPessoaPadrao = (nome) => (nome === 'Todos' ? 'todos' : EMPRESAS.includes(nome) ? 'empresa' : 'pessoa');
 export const TRANSFERENCIA = 'Transferência / Pagamento de fatura';
 
 export const CATEGORIAS = {
@@ -44,14 +50,14 @@ export const PADROES_TRANSFERENCIA = [
   /\bFATURA\b/, /\bPAGAMENTO RECEBIDO\b/, /\bPAGTO FATURA\b/, /\bITAU (VISA|MASTER|MC)\b/, /\bRESGATE\b/, /\bAPLICACAO\b/,
 ];
 
-export const VERSAO_BANCO = 5;
+export const VERSAO_BANCO = 6;
 // saldos: {conta_id, data, valor_centavos COM sinal, origem}; previstos: lançamentos futuros conhecidos.
-const TABELAS = ['pessoas', 'categorias', 'contas', 'lancamentos', 'regras', 'lotes', 'importacoes', 'saldos', 'previstos'];
+const TABELAS = ['pessoas', 'categorias', 'contas', 'lancamentos', 'regras', 'lotes', 'importacoes', 'saldos', 'previstos', 'historico'];
 
 export function novoBanco() {
   const db = { versao: VERSAO_BANCO, seq: {} };
   for (const t of TABELAS) db[t] = [];
-  for (const nome of PESSOAS) inserir(db, 'pessoas', { nome, ativo: true });
+  for (const nome of [...PESSOAS, ...EMPRESAS]) inserir(db, 'pessoas', { nome, ativo: true, tipo: tipoPessoaPadrao(nome) });
   for (const [tipo, grupos] of Object.entries(CATEGORIAS)) {
     for (const [nome, subs] of Object.entries(grupos)) {
       const pai = inserir(db, 'categorias', { nome, parent_id: null, tipo, ativo: true, ignorar_dashboard: false });
@@ -110,6 +116,8 @@ export function lancamentoOut(db, l) {
     id: l.id, data: l.data, valor_centavos: l.valor_centavos, tipo: l.tipo, descricao: l.descricao,
     tipo_transacao: l.tipo_transacao, categoria_id: l.categoria_id, categoria: nomeCategoria(db, l.categoria_id),
     pessoa_id: l.pessoa_id, pessoa: pessoa ? pessoa.nome : null, motivo: l.motivo,
+    responsavel_id: l.responsavel_id ?? null, responsavel: (obter(db, 'pessoas', l.responsavel_id) || {}).nome || null,
+    status: statusIdentificacao(db, l),
     conta_id: l.conta_id, conta: conta ? conta.apelido : null, origem: l.origem,
     classificado_por: l.classificado_por, pendente: estaPendente(db, l),
   };
@@ -133,6 +141,7 @@ export function migrar(db, opts = {}) {
   // v3: saldo da conta e previstos (Previsão)
   for (const t of TABELAS) if (!db[t]) db[t] = [];
   if ((db.versao || 1) < 5 && opts.gerarParcelas) opts.gerarParcelas(db);
+  if ((db.versao || 1) < 6) migrarV6(db);
   db.versao = Math.max(db.versao, VERSAO_BANCO);
   return db;
 }
@@ -162,4 +171,28 @@ function migrarV2(db, { destinoDe, classificar }) {
     for (const l of db.lancamentos) if (l.tipo === 'entrada' && !l.categoria_id && !l.classificado_por) classificar(db, l);
   }
   db.versao = 2;
+}
+
+/**
+ * v6 (app novo): tipo das pessoas e a empresa VW; responsável separado do beneficiário (a "pessoa" já escolhida
+ * nos lançamentos e regras continua em `pessoa_id` e passa a significar BENEFICIÁRIO; o responsável começa vazio);
+ * tabela `historico` de correções.
+ */
+function migrarV6(db) {
+  for (const p of db.pessoas) if (!p.tipo) p.tipo = tipoPessoaPadrao(p.nome);
+  for (const nome of EMPRESAS) {
+    if (!db.pessoas.some((p) => p.nome === nome)) inserir(db, 'pessoas', { nome, ativo: true, tipo: 'empresa' });
+  }
+  for (const l of db.lancamentos) if (!('responsavel_id' in l)) l.responsavel_id = null;
+  for (const r of db.regras) if (!('responsavel_id' in r)) r.responsavel_id = null;
+  if (!db.historico) db.historico = [];
+}
+
+/**
+ * Situação da identificação: pendente (falta categoria ou "para quem"), confirmado (você ou uma regra sua),
+ * revisado (você corrigiu algo que já estava identificado). "Sugerido" é calculado à parte (sugestoes.js).
+ */
+export function statusIdentificacao(db, l) {
+  if (estaPendente(db, l)) return 'pendente';
+  return l.revisado ? 'revisado' : 'confirmado';
 }

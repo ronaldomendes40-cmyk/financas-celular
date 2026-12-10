@@ -5,12 +5,14 @@ import { bloquear } from '../app.js';
 import { abrirSheet, confirmar, h, pedir, toast } from '../ui.js';
 
 // Mostrada em Cadastros > Segurança: ajuda a saber se o celular já pegou a atualização.
-const VERSAO_APP = 'NOVO 2026.12.10-1';
+const VERSAO_APP = 'NOVO 2026.12.10-2';
 
 export async function viewCadastros(main) {
   const dados = await cadastros(true);
   const recarregar = () => { main.replaceChildren(); viewCadastros(main); };
   main.append(
+    secaoQuemUsa(dados.pessoas),
+    await secaoExemplo(recarregar),
     secaoPessoas(dados.pessoas, recarregar),
     secaoCategorias(dados.categorias, recarregar),
     secaoContas(dados.contas, recarregar),
@@ -26,6 +28,39 @@ async function tentar(fn, recarregar) {
   try { await fn(); recarregar(); } catch (e) { toast(e.message); }
 }
 
+const ROTULO_TIPO = { pessoa: 'Pessoa', todos: 'Todos (compartilhado)', empresa: 'Empresa (reembolso)' };
+
+// Quem está usando este celular: vai junto nas correções (histórico) e preenche "quem comprou" no novo lançamento.
+function secaoQuemUsa(pessoas) {
+  const sel = h('select', { id: 'quem-usa', onchange: () => {
+    if (sel.value) localStorage.setItem('novo-quem', sel.value); else localStorage.removeItem('novo-quem');
+    toast('Guardado neste celular.');
+  } }, h('option', { value: '' }, '(não informar)'),
+  pessoas.filter((p) => p.ativo && p.tipo === 'pessoa').map((p) => h('option', { value: p.nome }, p.nome)));
+  sel.value = localStorage.getItem('novo-quem') || '';
+  return h('section', { class: 'card' }, h('h2', {}, 'Quem está usando este celular'),
+    h('label', { for: 'quem-usa', class: 'sec pequeno' }, 'Aparece no histórico de cada correção (quem mudou o quê). Fica só neste aparelho.'), sel);
+}
+
+// Dados de exemplo (fictícios, com "EXEMPLO" na descrição) para conhecer as telas antes de importar extratos.
+async function secaoExemplo(recarregar) {
+  let st;
+  try { st = await api('/api/exemplo'); } catch { return null; }
+  if (!st.tem && !st.pode_carregar) return null;
+  return h('section', { class: 'card' }, h('h2', {}, 'Dados de exemplo'),
+    h('p', { class: 'sec pequeno' }, st.tem
+      ? 'O app está com dados de exemplo (fictícios, com EXEMPLO na descrição). Apague antes de importar seus extratos.'
+      : 'Carrega dois meses fictícios (salários, despesas de cada pessoa, cartão com parcelas, juros) para ver as telas novas funcionando. Dá para apagar depois sem afetar nada.'),
+    st.tem
+      ? h('button', { class: 'btn', type: 'button', onclick: async () => {
+        if (await confirmar('Apagar exemplos', 'Apagar todos os dados de exemplo? Seus dados reais não são afetados.', 'Apagar')) {
+          tentar(async () => { await api('/api/exemplo', { method: 'DELETE' }); toast('Exemplos apagados.'); }, recarregar);
+        }
+      } }, 'Apagar dados de exemplo')
+      : h('button', { class: 'btn primario', type: 'button', onclick: () =>
+        tentar(async () => { await api('/api/exemplo', { method: 'POST' }); toast('Exemplos carregados. Veja o Início.'); }, recarregar) }, 'Carregar dados de exemplo'));
+}
+
 function secaoPessoas(pessoas, recarregar) {
   return h('section', { class: 'card' },
     h('div', { class: 'linha entre' }, h('h2', {}, 'Pessoas'),
@@ -34,7 +69,7 @@ function secaoPessoas(pessoas, recarregar) {
         if (r) tentar(() => api('/api/pessoas', { method: 'POST', json: r }), recarregar);
       })),
     h('ul', { class: 'lista' }, pessoas.map((p) => h('li', { class: 'linha entre item' },
-      h('span', { class: p.ativo ? '' : 'inativo' }, p.nome),
+      h('span', { class: p.ativo ? '' : 'inativo' }, p.nome, ' ', h('span', { class: 'chip' }, ROTULO_TIPO[p.tipo] || 'Pessoa')),
       h('span', {},
         acao('Renomear', async () => {
           const r = await pedir('Renomear pessoa', [{ nome: 'nome', rotulo: 'Nome', valor: p.nome }]);

@@ -1,7 +1,7 @@
 // Service worker: guarda o app inteiro (HTML/CSS/JS/ícones/leitor de PDF) para funcionar sem internet.
 // Os dados financeiros NÃO passam por aqui: ficam criptografados no IndexedDB do aparelho.
 // Ao adicionar/remover um arquivo, atualizar CASCA e subir VERSAO (um teste confere a lista).
-const VERSAO = 'financas-novo-v1';
+const VERSAO = 'financas-novo-v2';
 const CASCA = [
   'css/app.css',
   'icons/icon-192.png',
@@ -15,7 +15,9 @@ const CASCA = [
   'js/core/cofre.js',
   'js/core/dados.js',
   'js/core/destino.js',
+  'js/core/exemplo.js',
   'js/core/exportar.js',
+  'js/core/fluxo.js',
   'js/core/importar.js',
   'js/core/importers/csv.js',
   'js/core/importers/ofx.js',
@@ -23,18 +25,23 @@ const CASCA = [
   'js/core/masking.js',
   'js/core/painel.js',
   'js/core/parcelas.js',
+  'js/core/pessoa.js',
   'js/core/previsao.js',
   'js/core/regras.js',
   'js/core/servidor.js',
+  'js/core/sugestoes.js',
   'js/core/util.js',
   'js/ui.js',
   'js/views/cadastros.js',
   'js/views/dashboard.js',
   'js/views/editor.js',
+  'js/views/fluxo.js',
+  'js/views/identificar.js',
   'js/views/importar.js',
   'js/views/lancamentos.js',
   'js/views/login.js',
   'js/views/novo.js',
+  'js/views/pessoa.js',
   'js/views/previsao.js',
   'js/views/planilhas.js',
   'manifest.webmanifest',

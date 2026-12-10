@@ -15,13 +15,14 @@ export function salvarRegraDe(db, l) {
   if (!l.destino || !l.categoria_id) return null;
   let r = buscarRegra(db, l.destino, l.tipo);
   if (!r) r = inserir(db, 'regras', { destino: l.destino, tipo: l.tipo });
-  Object.assign(r, { categoria_id: l.categoria_id, pessoa_id: l.pessoa_id || null, motivo: l.motivo || null, atualizado_em: agoraIso() });
+  Object.assign(r, { categoria_id: l.categoria_id, pessoa_id: l.pessoa_id || null, responsavel_id: l.responsavel_id || null, motivo: l.motivo || null, atualizado_em: agoraIso() });
   return r;
 }
 
 function aplica(l, r) {
   l.categoria_id = r.categoria_id;
   l.pessoa_id = r.pessoa_id;
+  if (r.responsavel_id) l.responsavel_id = r.responsavel_id;
   if (r.motivo) l.motivo = r.motivo;
   l.classificado_por = 'regra';
 }

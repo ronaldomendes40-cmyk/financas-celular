@@ -180,3 +180,82 @@ export function colunasMeses(historico, { aoClicar, selecionado } = {}) {
       h('span', {}, 'embaixo: sobrou (+) ou faltou (−)')),
     svg);
 }
+
+let idClip = 0;
+/**
+ * Saldo da conta ao longo do mês, lançamento a lançamento (degraus), com a linha do zero, área verde acima e
+ * vermelha abaixo, marcação dos salários, pontos coloridos por grupo (pessoa) e o ponto onde o saldo ficou negativo.
+ * f = resultado de /api/fluxo; corDe(grupo) -> cor CSS.
+ */
+export function linhaSaldo(f, corDe) {
+  const W = 340, H = 230, L = 54, R = 8, T = 22, B = 24;
+  const n = f.pontos.length;
+  // posição x: dia do mês, com os lançamentos do mesmo dia lado a lado
+  const porDia = new Map();
+  f.pontos.forEach((p) => porDia.set(p.data, (porDia.get(p.data) || 0) + 1));
+  const visto = new Map();
+  const xs = f.pontos.map((p) => {
+    const k = visto.get(p.data) || 0;
+    visto.set(p.data, k + 1);
+    return Number(p.data.slice(8, 10)) - 1 + (k + 1) / (porDia.get(p.data) + 1);
+  });
+  const valores = [f.saldo_inicio, 0, ...f.pontos.map((p) => p.saldo_depois)];
+  let max = Math.max(...valores), min = Math.min(...valores);
+  const folga = Math.max((max - min) * 0.08, 1000);
+  max += folga; min -= max > 0 && min >= 0 ? 0 : folga;
+  const X = (d) => L + (d / f.dias) * (W - L - R);
+  const Y = (v) => T + ((max - v) / (max - min)) * (H - T - B);
+  const y0 = Y(0);
+  const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, class: 'linha-saldo', role: 'img',
+    'aria-label': `Saldo da conta no mês: começou em ${moeda(f.saldo_inicio)} e ${f.pontos.length ? `terminou em ${moeda(f.saldo_fim)}` : 'não teve movimentos'}.` });
+  // caminho em degraus
+  let d = `M${X(0)},${Y(f.saldo_inicio)}`;
+  let dReal = d, dPrev = null;
+  f.pontos.forEach((p, i) => {
+    const seg = ` H${X(xs[i])} V${Y(p.saldo_depois)}`;
+    if (p.previsto) {
+      if (dPrev === null) dPrev = `M${X(i ? xs[i - 1] : 0)},${Y(p.saldo_antes)}`;
+      dPrev += seg;
+    } else dReal += seg;
+    d += seg;
+  });
+  const fimX = X(f.dias);
+  d += ` H${fimX}`;
+  if (dPrev !== null) dPrev += ` H${fimX}`; else dReal += ` H${fimX}`;
+  const area = `${d} V${y0} H${X(0)} Z`;
+  const id = ++idClip;
+  svg.append(
+    s('defs', {},
+      s('clipPath', { id: `acima${id}` }, s('rect', { x: 0, y: 0, width: W, height: Math.max(y0, 0) })),
+      s('clipPath', { id: `abaixo${id}` }, s('rect', { x: 0, y: y0, width: W, height: Math.max(H - y0, 0) }))),
+    s('path', { d: area, class: 'area-pos', 'clip-path': `url(#acima${id})` }),
+    s('path', { d: area, class: 'area-neg', 'clip-path': `url(#abaixo${id})` }),
+    s('line', { x1: L, x2: W - R, y1: y0, y2: y0, class: 'zero' }),
+    s('text', { x: L - 4, y: y0 + 3, 'text-anchor': 'end', class: 'eixo' }, 'R$ 0'),
+    s('text', { x: L - 4, y: T + 4, 'text-anchor': 'end', class: 'eixo' }, moedaCurta(max)),
+    min < 0 ? s('text', { x: L - 4, y: H - B, 'text-anchor': 'end', class: 'eixo' }, moedaCurta(min)) : null,
+    ...[1, 10, 20, f.dias].map((dia) => s('text', { x: X(dia - 0.5), y: H - 6, 'text-anchor': 'middle', class: 'eixo' }, String(dia))),
+    s('path', { d: dReal, class: 'traco' }),
+    dPrev !== null ? s('path', { d: dPrev, class: 'traco previsto' }) : null);
+  // salários (marca no topo) e pontos das saídas
+  f.pontos.forEach((p, i) => {
+    const cx = X(xs[i]), cy = Y(p.saldo_depois);
+    if (p.grupo === 'salario') {
+      svg.append(s('path', { d: `M${cx - 5},${T - 4} h10 l-5,7 z`, class: 'marca-salario' }, s('title', {}, `${p.descricao}: ${moeda(p.valor)}`)),
+        s('line', { x1: cx, x2: cx, y1: T + 3, y2: H - B, class: 'guia-salario' }));
+    } else if (p.valor < 0) {
+      const c = s('circle', { cx, cy, r: 3.2, class: p.previsto ? 'ponto previsto' : 'ponto' }, s('title', {}, `${dataCurta(p.data)} ${p.descricao}: ${moeda(p.valor)} (saldo ${moeda(p.saldo_depois)})`));
+      c.style.fill = corDe(p.grupo);
+      svg.append(c);
+    }
+  });
+  if (f.cruzou_zero !== null) {
+    const p = f.pontos[f.cruzou_zero];
+    const cx = X(xs[f.cruzou_zero]);
+    svg.append(s('circle', { cx, cy: Y(p.saldo_depois), r: 7, class: 'cruzou' }),
+      s('text', { x: cx > W / 2 ? cx - 10 : cx + 10, y: Math.max(Y(p.saldo_depois) - 12, T + 10), 'text-anchor': cx > W / 2 ? 'end' : 'start', class: 'rotulo-cruzou' }, 'ficou negativo'));
+  }
+  if (!n) svg.append(s('text', { x: W / 2, y: H / 2, 'text-anchor': 'middle', class: 'eixo' }, 'Sem movimentos neste mês'));
+  return svg;
+}
+const dataCurta = (iso) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;

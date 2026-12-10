@@ -61,6 +61,7 @@ export function gerarParcelas(db, l, importacaoId = l.importacao_id ?? null) {
     inserir(db, 'lancamentos', {
       data: somaMesesData(l.data, j - p.k), valor_centavos: l.valor_centavos, tipo: l.tipo, descricao,
       tipo_transacao: l.tipo_transacao, destino: l.destino, categoria_id: l.categoria_id, pessoa_id: l.pessoa_id,
+      responsavel_id: l.responsavel_id ?? null,
       motivo: l.motivo, conta_id: l.conta_id, origem: 'parcela', fitid: null, chave_dedup: null,
       importacao_id: importacaoId, classificado_por: classificado ? 'regra' : null, criado_em: agoraIso(),
     });
@@ -98,7 +99,7 @@ export function propagarClassificacao(db, l) {
   for (const x of db.lancamentos) {
     if (x.id === l.id || x.classificado_por === 'manual' || !mesmaCompra(x, l)) continue;
     Object.assign(x, {
-      categoria_id: l.categoria_id, pessoa_id: l.pessoa_id, motivo: l.motivo,
+      categoria_id: l.categoria_id, pessoa_id: l.pessoa_id, responsavel_id: l.responsavel_id ?? null, motivo: l.motivo,
       classificado_por: l.categoria_id || l.pessoa_id ? 'regra' : null,
     });
     n++;

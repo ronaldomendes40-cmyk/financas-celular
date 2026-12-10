@@ -303,3 +303,49 @@ button.kpi { text-align: left; cursor: pointer; }
 /* App novo: selo ao lado do título, para não confundir com o app anterior */
 .selo-novo { background: #16825d; color: #fff; font-size: .7rem; font-weight: 700; letter-spacing: .05em;
   padding: .15rem .45rem; border-radius: .4rem; margin-right: auto; margin-left: .5rem; }
+
+/* ---- App novo (Etapa 2): fluxo do dinheiro, identificar, por pessoa ---- */
+.pos { color: var(--ok); }
+.neg { color: var(--perigo); }
+.grande { font-size: 1.8rem; font-weight: 700; margin: 4px 0; }
+.direita { text-align: right; flex: none; }
+.linha-saldo { width: 100%; height: auto; display: block; margin: 6px 0; }
+.linha-saldo .area-pos { fill: var(--ok); opacity: .14; }
+.linha-saldo .area-neg { fill: var(--perigo); opacity: .16; }
+.linha-saldo .zero { stroke: var(--text-secondary); stroke-width: 1; stroke-dasharray: 2 3; }
+.linha-saldo .eixo { fill: var(--text-secondary); font-size: 10px; }
+.linha-saldo .traco { fill: none; stroke: var(--text-primary); stroke-width: 2; }
+.linha-saldo .traco.previsto { stroke-dasharray: 5 4; opacity: .7; }
+.linha-saldo .ponto { stroke: var(--surface-1); stroke-width: 1; }
+.linha-saldo .cruzou { fill: none; stroke: var(--perigo); stroke-width: 2.5; }
+.linha-saldo .rotulo-cruzou { fill: var(--perigo); font-size: 11px; font-weight: 700; }
+.linha-saldo .marca-salario { fill: var(--ok); }
+.linha-saldo .guia-salario { stroke: var(--ok); stroke-width: 1; stroke-dasharray: 1 3; opacity: .6; }
+.resumo-fluxo, .indicadores { list-style: none; margin: 8px 0 0; padding: 0; }
+.resumo-fluxo li, .indicadores li { padding: 4px 0; border-top: 1px solid var(--borda); gap: 8px; }
+.item-legenda { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 6px 4px;
+  background: none; border: 0; border-radius: 8px; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.item-legenda:hover { background: var(--surface-2); }
+.etiqueta { display: inline-block; font-size: .72rem; font-weight: 600; padding: 1px 8px; border-radius: 10px;
+  background: var(--surface-2); color: var(--text-secondary); }
+.etiqueta.st-pendente { background: var(--pendente-bg); color: var(--pendente-tx); }
+.etiqueta.st-sugerido { background: var(--acento); color: var(--acento-texto); }
+.etiqueta.st-confirmado { color: var(--ok); }
+.etiqueta.st-revisado { color: var(--series-1); }
+.cartoes-id { list-style: none; padding: 0; margin: 0; }
+.id-item { display: flex; flex-direction: column; gap: 6px; }
+.id-item .linha { gap: 8px; }
+.sugestao { border-left: 3px solid var(--acento); padding: 4px 0 4px 10px; display: flex; flex-direction: column; gap: 2px; }
+.grade-atalhos { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.atalho { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 1px solid var(--borda);
+  border-radius: 12px; color: inherit; text-decoration: none; min-height: 44px; }
+.atalho.alerta { background: var(--pendente-bg); color: var(--pendente-tx); border-color: transparent; }
+.chips-pessoas { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 10px 0 4px; }
+.chip-pessoa { display: inline-flex; align-items: center; min-height: 36px; padding: 0 14px; border-radius: 18px;
+  border: 1px solid var(--borda); color: inherit; text-decoration: none; background: var(--surface-1); }
+.chip-pessoa.ativo { background: var(--acento); color: var(--acento-texto); border-color: var(--acento); }
+.evolucao { list-style: none; margin: 0; padding: 0; }
+.evolucao .mes-curto { width: 2.6em; color: var(--text-secondary); }
+.evolucao .trilho { height: 12px; display: block; }
+.evolucao .barra-mes { display: block; height: 12px; border-radius: 4px; background: var(--series-1); }
+.evolucao .sel { background: var(--surface-2); font-weight: 600; }
