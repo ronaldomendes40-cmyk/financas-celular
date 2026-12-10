@@ -1,6 +1,7 @@
 // Telas de primeiro acesso, login e recuperação de PIN.
 import { api } from '../api.js';
 import { h } from '../ui.js';
+import { cardInstalar } from '../instalar.js';
 
 function campoPin(rotulo, autocomplete = 'current-password') {
   const input = h('input', {
@@ -25,7 +26,7 @@ function alternarTeclado(inputs) {
 function tela(main, titulo, ...conteudo) {
   main.replaceChildren(h('div', { class: 'login' },
     h('div', { class: 'logo', 'aria-hidden': 'true' }, '💰'),
-    h('h1', {}, titulo), ...conteudo));
+    h('h1', {}, titulo), ...conteudo, cardInstalar()));
 }
 
 function mostrarCodigo(main, codigo, continuar, titulo = 'Guarde seu código de recuperação') {

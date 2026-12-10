@@ -4,6 +4,7 @@ import { api } from '../api.js';
 import { barrasPorDia, barrasRanking, colunasMeses } from '../charts.js';
 import { abrirSheet, carregando, dataBr, erroBox, h, mesAtual, mesNome, moeda, seletorMes } from '../ui.js';
 import { abrirEditor } from './editor.js';
+import { cardInstalar } from '../instalar.js';
 
 let mesSel = mesAtual();
 const nomeMes = (mes) => mesNome(mes).split(' ')[0].toLowerCase();
@@ -23,6 +24,7 @@ export async function viewDashboard(main) {
     } catch (e) { corpo.replaceChildren(erroBox(e)); return; }
     const hoje = mesSel === mesAtual() ? new Date().getDate() : null;
     corpo.replaceChildren(...[
+      cardInstalar(),
       ind ? atalhos(ind) : null,
       p ? situacaoHoje(p) : null,
       resultadoDoMes(d),

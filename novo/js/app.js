@@ -1,6 +1,7 @@
 // Inicialização, rotas, bloqueio por inatividade (os dados são descartados da memória ao bloquear).
 import { api, quandoSessaoExpirar, limparCache } from './api.js';
 import { pedirArmazenamentoPersistente } from './armazenamento.js';
+import './instalar.js';
 import { fecharSheet, sheetAberto } from './ui.js';
 import { telaLogin } from './views/login.js';
 import { viewDashboard } from './views/dashboard.js';
