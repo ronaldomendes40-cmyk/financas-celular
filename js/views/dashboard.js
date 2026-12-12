@@ -24,11 +24,9 @@ export async function viewDashboard(main) {
     corpo.replaceChildren(...[
       p ? situacaoHoje(p) : null,
       resultadoDoMes(d),
-      contaMesAMes(d.historico, p),
       h('section', { class: 'card' }, h('h2', {}, 'Gastos dos últimos 6 meses'),
         colunasMeses(d.historico, { selecionado: mesSel, aoClicar: (m) => { if (m !== mesSel) mudarMes(m); } }),
-        h('p', { class: 'sec pequeno' }, 'Aqui contam os gastos por data da compra (cartão incluído), sem pagamento de fatura. ',
-          'O que de fato aconteceu com o dinheiro da conta está em "Conta corrente mês a mês".')),
+        h('p', { class: 'sec pequeno' }, 'Aqui contam os gastos por data da compra (cartão incluído), sem pagamento de fatura.')),
       h('section', { class: 'card' }, h('h2', {}, 'Quanto cada um gastou'),
         barrasRanking(d.por_pessoa, { vazio: 'Sem gastos neste mês.', aoClicar: (f) => detalhe(f, 'pessoa', desenhar) })),
       h('section', { class: 'card' }, h('h2', {}, 'Com o que foi gasto'),
@@ -81,6 +79,8 @@ function situacaoHoje(p) {
  * terminou. Meses passados (do extrato), o mês de hoje (até agora + o que ainda vai acontecer) e os próximos
  * (previsão com o gasto médio). O que termina um mês é o que começa o seguinte: é assim que o negativo se acumula.
  */
+// Desligado a pedido do usuário (12/12/2026: "está ficando muito poluído"); para voltar, chamar no Início.
+// eslint-disable-next-line no-unused-vars
 function contaMesAMes(historico, p) {
   const atual = p && p.conhecido ? p.meses[0] : null;
   const passados = historico.filter((m) => (!atual || m.mes < atual.mes)
@@ -172,7 +172,7 @@ function resultadoDoMes(d) {
       h('span', {}, 'Saiu'), barra(d.saidas, 'var(--series-2)'), h('b', { class: 'num' }, moeda(d.saidas))),
     h('p', { class: 'sec pequeno' }, `Salário ${moeda(d.salario)} · outras entradas ${moeda(d.entradas - d.salario)}`),
     h('p', { class: 'sec pequeno' }, 'Este é só o resultado do mês (entrou menos saiu; compras do cartão na data da compra). ',
-      'O negativo que vem dos meses anteriores está em "Conta corrente mês a mês".'),
+      'O saldo da conta, com o que vem dos meses anteriores, está na Previsão.'),
     d.pendentes ? h('button', { class: 'aviso-pend', type: 'button', onclick: () => { location.hash = `#/lancamentos?pendentes=1&mes=${d.mes}`; } },
       `${d.pendentes} lançamento(s) sem categoria ou pessoa. Toque para classificar: os números ficam mais certos.`) : null);
 }
