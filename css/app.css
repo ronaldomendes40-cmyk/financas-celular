@@ -299,3 +299,9 @@ button.kpi { text-align: left; cursor: pointer; }
 .mes-conta p { margin: 4px 0 6px; }
 .mes-conta.atual { background: var(--surface-2); border-radius: 10px; padding: 10px; margin: 6px -4px; border-top: 0; }
 .mes-conta.futuro h3 { color: var(--text-secondary); }
+
+/* Volkswagen (reembolsável): caixa à parte em "Quanto cada um gastou" */
+.caixa-empresa { border: 1px dashed var(--borda); border-radius: 10px; background: var(--surface-2); padding: 8px 12px; margin: 4px 0 12px; }
+.caixa-empresa h3 { margin: 0 0 2px; font-size: 1rem; }
+.caixa-empresa .lista .item { padding: 6px 0; }
+.caixa-empresa p { margin: 4px 0; }

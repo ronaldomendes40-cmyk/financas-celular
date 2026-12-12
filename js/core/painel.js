@@ -1,8 +1,9 @@
 // Dados do dashboard: gastos (saídas) do mês por pessoa, por categoria e por dia;
 // entradas por tipo (categoria) e quanto entrou de transferências suas (à parte).
-// Transferências/pagamento de fatura (ignorar_dashboard) ficam de fora.
+// Transferências/pagamento de fatura (ignorar_dashboard) ficam de fora. O dinheiro da empresa (VW, reembolsável;
+// ver ehEmpresa) também fica fora das contas da família e aparece à parte em `vw`.
 import { saldosDosMeses } from './previsao.js';
-import { estaPendente, lancamentoOut, obter } from './dados.js';
+import { ehEmpresa, estaPendente, lancamentoOut, obter } from './dados.js';
 
 const SEM = 0; // id de "Sem categoria" / "Sem pessoa"
 
@@ -12,10 +13,13 @@ export function intervaloMes(mes) {
   return [mes, +m[1], +m[2]];
 }
 
-function doMes(db, mes) {
+const transferencia = (db, l) => { const c = obter(db, 'categorias', l.categoria_id); return !!(c && c.ignorar_dashboard); };
+
+/** Lançamentos do mês que contam no Início: os da família ou, com `empresa`, só os da VW. */
+function doMes(db, mes, empresa = false) {
   return db.lancamentos
     .filter((l) => l.data.slice(0, 7) === mes)
-    .filter((l) => { const c = obter(db, 'categorias', l.categoria_id); return !(c && c.ignorar_dashboard); })
+    .filter((l) => !transferencia(db, l) && ehEmpresa(db, l) === empresa)
     .sort((a, b) => b.data.localeCompare(a.data) || b.id - a.id);
 }
 
@@ -64,12 +68,24 @@ function historico(db, mes) {
   for (const l of db.lancamentos) {
     const t = tot[l.data.slice(0, 7)];
     if (!t) continue;
-    const c = obter(db, 'categorias', l.categoria_id);
-    if (c && c.ignorar_dashboard) continue;
+    if (transferencia(db, l) || ehEmpresa(db, l)) continue;
     t[l.tipo === 'entrada' ? 'entradas' : 'saidas'] += l.valor_centavos;
   }
   const saldos = saldosDosMeses(db, meses);
   return meses.map((x, i) => ({ ...tot[x], conta: saldos[i], saldo_fim: saldos[i].saldo_fim, menor_saldo: saldos[i].menor_saldo }));
+}
+
+/**
+ * Dinheiro da VW: quanto entrou (adiantamento/reembolso) e saiu (gasto a serviço) no mês, e a diferença acumulada
+ * de todos os meses até o fim deste (positivo = sobrou dinheiro da empresa; negativo = falta a VW reembolsar).
+ */
+function empresa(db, mes) {
+  const soma = (itens, tipo) => itens.filter((l) => l.tipo === tipo).reduce((a, l) => a + l.valor_centavos, 0);
+  const doMesVW = doMes(db, mes, true);
+  const ate = db.lancamentos.filter((l) => l.data.slice(0, 7) <= mes && !transferencia(db, l) && ehEmpresa(db, l));
+  const entrou = soma(doMesVW, 'entrada');
+  const saiu = soma(doMesVW, 'saida');
+  return { entrou, saiu, diferenca: entrou - saiu, acumulado: soma(ate, 'entrada') - soma(ate, 'saida'), lancamentos: doMesVW.length };
 }
 
 export function resumo(db, mes) {
@@ -92,14 +108,16 @@ export function resumo(db, mes) {
     por_categoria_entrada: porEntrada,
     historico: historico(db, mes),
     transferencias_entrada: transferenciasRecebidas(db, mes),
+    vw: empresa(db, mes),
     por_dia: porDia.map((total, i) => ({ dia: i + 1, total })),
   };
 }
 
-export function detalhe(db, mes, { categoria_id: cat, pessoa_id: pes, dia, tipo = 'saida' } = {}) {
+export function detalhe(db, mes, { categoria_id: cat, pessoa_id: pes, dia, tipo = 'saida', empresa: emp = false } = {}) {
   intervaloMes(mes);
   if (!['entrada', 'saida'].includes(tipo || 'saida')) throw Object.assign(new Error('Tipo inválido.'), { status: 422 });
-  let itens = doMes(db, mes).filter((l) => l.tipo === (tipo || 'saida'));
+  const soEmpresa = emp === true || emp === 'true' || emp === '1' || emp === 1;
+  let itens = doMes(db, mes, soEmpresa).filter((l) => l.tipo === (tipo || 'saida'));
   if (cat !== undefined && cat !== null) itens = itens.filter((l) => raiz(db, l)[0] === Number(cat));
   if (pes !== undefined && pes !== null) itens = itens.filter((l) => (l.pessoa_id || SEM) === Number(pes));
   if (dia !== undefined && dia !== null) itens = itens.filter((l) => Number(l.data.slice(8, 10)) === Number(dia));

@@ -1,7 +1,7 @@
 // Visão de uma pessoa (app novo): despesas em que ela é a BENEFICIÁRIA ("para quem foi"), por categoria,
 // evolução de 6 meses, parcelas que ainda vão vir, compras que ela fez para outros, e quanto isso representa da
 // renda da família. Despesas de "Todos" (compartilhadas) não são atribuídas a ninguém: aparecem à parte.
-import { lancamentoOut, obter } from './dados.js';
+import { ehEmpresa, lancamentoOut, obter } from './dados.js';
 import { marcaParcela } from './parcelas.js';
 import { somaMeses } from './previsao.js';
 
@@ -25,7 +25,7 @@ export function resumoPessoa(db, pessoaId, mes, hoje) {
   const evolucao = meses.map((m) => ({ mes: m, total: doMes(m).filter((l) => l.pessoa_id === p.id).reduce((a, l) => a + l.valor_centavos, 0) }));
   // renda da família no mês: entradas que não são transferência nem reembolso/viagem da empresa
   const renda = db.lancamentos.filter((l) => l.tipo === 'entrada' && l.data.slice(0, 7) === mes && ehConsumo(db, l)
-    && raizNome(db, l.categoria_id) !== 'Viagens (empresa)').reduce((a, l) => a + l.valor_centavos, 0);
+    && !ehEmpresa(db, l)).reduce((a, l) => a + l.valor_centavos, 0);
   // parcelas que ainda vão vir (data depois de hoje) das compras em que ela é a beneficiária
   const futuras = saidas.filter((l) => l.pessoa_id === p.id && l.data > hoje && marcaParcela(l.descricao));
   const compras = new Map();

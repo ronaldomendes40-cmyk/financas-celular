@@ -356,3 +356,9 @@ button.kpi { text-align: left; cursor: pointer; }
 .apagado { opacity: .55; }
 .botoes-revisao { position: sticky; bottom: 72px; background: var(--surface-1); padding: 8px 0; gap: 8px; }
 .revisao-doc h3 { font-size: 1rem; margin: 14px 0 4px; }
+
+/* Volkswagen (reembolsável): caixa à parte em "Quanto cada um gastou" */
+.caixa-empresa { border: 1px dashed var(--borda); border-radius: 10px; background: var(--surface-2); padding: 8px 12px; margin: 4px 0 12px; }
+.caixa-empresa h3 { margin: 0 0 2px; font-size: 1rem; }
+.caixa-empresa .lista .item { padding: 6px 0; }
+.caixa-empresa p { margin: 4px 0; }

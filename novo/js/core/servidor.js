@@ -377,6 +377,7 @@ export function criarServidor(cofre, { getDocument } = {}) {
   rota('GET', '/api/dashboard', ({ db, params }) => resumo(db, params.mes));
   rota('GET', '/api/dashboard/detalhe', ({ db, params }) => detalhe(db, params.mes, {
     categoria_id: params.categoria_id ?? null, pessoa_id: params.pessoa_id ?? null, dia: params.dia ?? null, tipo: params.tipo ?? 'saida',
+    empresa: params.empresa ?? false,
   }));
 
   // ---- previsão: saldo da conta, previstos e salário estimado ----

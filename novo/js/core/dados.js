@@ -50,7 +50,7 @@ export const PADROES_TRANSFERENCIA = [
   /\bFATURA\b/, /\bPAGAMENTO RECEBIDO\b/, /\bPAGTO FATURA\b/, /\bITAU (VISA|MASTER|MC)\b/, /\bRESGATE\b/, /\bAPLICACAO\b/,
 ];
 
-export const VERSAO_BANCO = 8;
+export const VERSAO_BANCO = 9;
 // saldos: {conta_id, data, valor_centavos COM sinal, origem}; previstos: lançamentos futuros conhecidos.
 const TABELAS = ['pessoas', 'categorias', 'contas', 'lancamentos', 'regras', 'lotes', 'importacoes', 'saldos', 'previstos', 'historico', 'documentos'];
 
@@ -149,8 +149,48 @@ export function migrar(db, opts = {}) {
         quem: 'ajuste automático', quando, motivo: 'Igreja e doações passam para Todos (pedido em 12/12/2026)' });
     }
   }
+  if ((db.versao || 1) < 9) {
+    const quando = new Date().toISOString().slice(0, 19);
+    for (const a of empresaVW(db)) {
+      inserir(db, 'historico', { lancamento_id: a.id, campo: 'pessoa_id', antes: a.antes, depois: db.lancamentos.find((l) => l.id === a.id).pessoa_id,
+        quem: 'ajuste automático', quando, motivo: 'Dinheiro da Volkswagen (reembolsável) fica com a VW' });
+    }
+  }
   db.versao = Math.max(db.versao, VERSAO_BANCO);
   return db;
+}
+
+export const NOMES_EMPRESA = ['VW', 'Volkswagen'];
+export const CATEGORIA_EMPRESA = 'Viagens (empresa)';
+
+/**
+ * Dinheiro da empresa (Volkswagen, reembolsável): lançamento com a pessoa VW (tipo empresa) ou com categoria em
+ * "Viagens (empresa)" (adiantamento de viagem, reembolso de despesas). Ele passa pela conta, mas não é da família:
+ * fica fora do salário, das entradas, dos gastos e dos gráficos; o Início mostra à parte quanto entrou e saiu.
+ */
+export function ehEmpresa(db, l) {
+  const p = obter(db, 'pessoas', l.pessoa_id);
+  if (p && (p.tipo === 'empresa' || NOMES_EMPRESA.includes(p.nome))) return true;
+  const c = obter(db, 'categorias', l.categoria_id);
+  const pai = c && obter(db, 'categorias', c.parent_id);
+  return !!c && (pai || c).nome === CATEGORIA_EMPRESA;
+}
+
+/**
+ * v9: cria a "pessoa" VW (tipo empresa), se não existir, e põe nela os lançamentos/previstos/regras de
+ * "Viagens (empresa)" que estão sem pessoa. Devolve os lançamentos alterados.
+ */
+export function empresaVW(db) {
+  let vw = db.pessoas.find((p) => p.tipo === 'empresa' || NOMES_EMPRESA.includes(p.nome));
+  if (!vw) vw = inserir(db, 'pessoas', { nome: 'VW', ativo: true, tipo: 'empresa' });
+  else if (!vw.tipo || vw.tipo === 'pessoa') vw.tipo = 'empresa';
+  const raiz = db.categorias.find((c) => !c.parent_id && c.nome === CATEGORIA_EMPRESA);
+  if (!raiz) return [];
+  const cats = new Set(db.categorias.filter((c) => c.id === raiz.id || c.parent_id === raiz.id).map((c) => c.id));
+  const alterados = [];
+  for (const l of db.lancamentos) if (cats.has(l.categoria_id) && l.pessoa_id == null) { alterados.push({ id: l.id, antes: null }); l.pessoa_id = vw.id; }
+  for (const x of [...(db.previstos || []), ...db.regras]) if (cats.has(x.categoria_id) && x.pessoa_id == null) x.pessoa_id = vw.id;
+  return alterados;
 }
 
 /**

@@ -44,7 +44,7 @@ export const PADROES_TRANSFERENCIA = [
   /\bFATURA\b/, /\bPAGAMENTO RECEBIDO\b/, /\bPAGTO FATURA\b/, /\bITAU (VISA|MASTER|MC)\b/, /\bRESGATE\b/, /\bAPLICACAO\b/,
 ];
 
-export const VERSAO_BANCO = 6;
+export const VERSAO_BANCO = 7;
 // saldos: {conta_id, data, valor_centavos COM sinal, origem}; previstos: lançamentos futuros conhecidos.
 const TABELAS = ['pessoas', 'categorias', 'contas', 'lancamentos', 'regras', 'lotes', 'importacoes', 'saldos', 'previstos'];
 
@@ -52,6 +52,7 @@ export function novoBanco() {
   const db = { versao: VERSAO_BANCO, seq: {} };
   for (const t of TABELAS) db[t] = [];
   for (const nome of PESSOAS) inserir(db, 'pessoas', { nome, ativo: true });
+  inserir(db, 'pessoas', { nome: 'VW', ativo: true, tipo: 'empresa' });
   for (const [tipo, grupos] of Object.entries(CATEGORIAS)) {
     for (const [nome, subs] of Object.entries(grupos)) {
       const pai = inserir(db, 'categorias', { nome, parent_id: null, tipo, ativo: true, ignorar_dashboard: false });
@@ -122,6 +123,7 @@ export function categoriaEntrada(db, nome) {
 
 /**
  * Atualiza bancos antigos (já gravados no celular ou vindos de backup). Idempotente.
+ * v7: a empresa VW (Volkswagen) vira uma "pessoa" do tipo empresa; entradas de "Viagens (empresa)" sem pessoa ficam com ela.
  * v6: Igreja e doações no nome de Ronaldo (ou sem pessoa) passam para Todos.
  * v5 (v4 = 1ª versão, só as próximas): parcelas que faltam (anteriores e próximas) das compras parceladas já importadas.
  * v3: tabelas saldos e previstos.
@@ -135,6 +137,7 @@ export function migrar(db, opts = {}) {
   for (const t of TABELAS) if (!db[t]) db[t] = [];
   if ((db.versao || 1) < 5 && opts.gerarParcelas) opts.gerarParcelas(db);
   if ((db.versao || 1) < 6) igrejaParaTodos(db);
+  if ((db.versao || 1) < 7) empresaVW(db);
   db.versao = Math.max(db.versao, VERSAO_BANCO);
   return db;
 }
@@ -144,6 +147,39 @@ export function migrar(db, opts = {}) {
  * dentro de "Igreja e doações" que estão no nome de Ronaldo (ou sem pessoa) passam para Todos. Categoria,
  * motivo, valores e o resto ficam iguais. Roda uma vez (versão do banco). Devolve os lançamentos alterados.
  */
+export const NOMES_EMPRESA = ['VW', 'Volkswagen'];
+export const CATEGORIA_EMPRESA = 'Viagens (empresa)';
+
+/**
+ * Dinheiro da empresa (Volkswagen, reembolsável): lançamento com a pessoa VW (tipo empresa) ou com categoria em
+ * "Viagens (empresa)" (adiantamento de viagem, reembolso de despesas). Ele passa pela conta, mas não é da família:
+ * fica fora do salário, das entradas, dos gastos e dos gráficos; o Início mostra à parte quanto entrou e saiu.
+ */
+export function ehEmpresa(db, l) {
+  const p = obter(db, 'pessoas', l.pessoa_id);
+  if (p && (p.tipo === 'empresa' || NOMES_EMPRESA.includes(p.nome))) return true;
+  const c = obter(db, 'categorias', l.categoria_id);
+  const pai = c && obter(db, 'categorias', c.parent_id);
+  return !!c && (pai || c).nome === CATEGORIA_EMPRESA;
+}
+
+/**
+ * v7: cria a "pessoa" VW (tipo empresa), se não existir, e põe nela os lançamentos/previstos/regras de
+ * "Viagens (empresa)" que estão sem pessoa. Devolve os lançamentos alterados.
+ */
+export function empresaVW(db) {
+  let vw = db.pessoas.find((p) => p.tipo === 'empresa' || NOMES_EMPRESA.includes(p.nome));
+  if (!vw) vw = inserir(db, 'pessoas', { nome: 'VW', ativo: true, tipo: 'empresa' });
+  else if (!vw.tipo || vw.tipo === 'pessoa') vw.tipo = 'empresa';
+  const raiz = db.categorias.find((c) => !c.parent_id && c.nome === CATEGORIA_EMPRESA);
+  if (!raiz) return [];
+  const cats = new Set(db.categorias.filter((c) => c.id === raiz.id || c.parent_id === raiz.id).map((c) => c.id));
+  const alterados = [];
+  for (const l of db.lancamentos) if (cats.has(l.categoria_id) && l.pessoa_id == null) { alterados.push({ id: l.id, antes: null }); l.pessoa_id = vw.id; }
+  for (const x of [...(db.previstos || []), ...db.regras]) if (cats.has(x.categoria_id) && x.pessoa_id == null) x.pessoa_id = vw.id;
+  return alterados;
+}
+
 export function igrejaParaTodos(db) {
   const raiz = db.categorias.find((c) => !c.parent_id && c.nome === 'Igreja e doações');
   const todos = db.pessoas.find((p) => p.nome === 'Todos');

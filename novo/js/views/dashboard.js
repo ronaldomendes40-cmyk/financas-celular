@@ -32,6 +32,7 @@ export async function viewDashboard(main) {
         colunasMeses(d.historico, { selecionado: mesSel, aoClicar: (m) => { if (m !== mesSel) mudarMes(m); } }),
         h('p', { class: 'sec pequeno' }, 'Aqui contam os gastos por data da compra (cartão incluído), sem pagamento de fatura.')),
       h('section', { class: 'card' }, h('h2', {}, 'Quanto cada um gastou'),
+        caixaEmpresa(d.vw, desenhar),
         barrasRanking(d.por_pessoa, { vazio: 'Sem gastos neste mês.', aoClicar: (f) => detalhe(f, 'pessoa', desenhar) })),
       h('section', { class: 'card' }, h('h2', {}, 'Com o que foi gasto'),
         barrasRanking(d.por_categoria, { vazio: 'Sem gastos neste mês.', aoClicar: (f) => detalhe(f, 'categoria', desenhar) })),
@@ -43,7 +44,8 @@ export async function viewDashboard(main) {
       h('section', { class: 'card' }, h('h2', {}, 'Gastos por dia do mês'),
         barrasPorDia(d.por_dia, { hoje, aoClicar: (dia) => detalhe({ nome: `Dia ${dia.dia}`, dia: dia.dia }, 'dia', desenhar) })),
       h('p', { class: 'sec pequeno centro' },
-        'Compras no cartão contam na data da compra. Transferências entre contas e pagamento de fatura não contam como gasto nem como entrada.'),
+        'Compras no cartão contam na data da compra. Transferências entre contas, pagamento de fatura e o dinheiro da Volkswagen ',
+        '(reembolsável) não contam como gasto nem como entrada da família.'),
     ].filter(Boolean));
   };
   main.append(seletorMes(mesSel, mudarMes), corpo);
@@ -161,6 +163,35 @@ function blocoFuturo(m) {
     h('p', { class: `pequeno ${sinalCls(mudou)}` }, mudou >= 0 ? `Deve sobrar ${moeda(mudou)} no mês` : `Deve faltar ${moeda(-mudou)} no mês`));
 }
 
+/**
+ * Dinheiro da Volkswagen (reembolsável): entra e sai pela conta, mas é da empresa. Aparece aqui, separado, e não
+ * entra no salário, nas entradas, nos gastos nem nos gráficos da família.
+ */
+function caixaEmpresa(vw, redesenhar) {
+  if (!vw || (!vw.entrou && !vw.saiu && !vw.acumulado)) return null;
+  const linha = (rotulo, valor, tipo) => h('li', {}, h('button', {
+    class: 'item linha entre', type: 'button',
+    onclick: () => detalhe({ nome: rotulo, empresa: true }, 'empresa', redesenhar, tipo),
+  }, h('span', { class: 'cresce' }, rotulo), h('b', { class: 'num' }, moeda(valor))));
+  const dif = vw.diferenca;
+  const textoDif = !vw.entrou && !vw.saiu ? null
+    : dif === 0 ? 'Entrou e saiu o mesmo valor: a conta fechou.'
+      : dif > 0 ? `Sobrou ${moeda(dif)} do dinheiro da VW neste mês (ainda vai ser usado ou devolvido).`
+        : `Você usou ${moeda(-dif)} a mais do que a VW mandou neste mês (a receber de reembolso).`;
+  const acum = vw.acumulado;
+  return h('div', { class: 'caixa-empresa' },
+    h('h3', {}, 'Volkswagen (reembolsável)'),
+    h('ul', { class: 'lista' },
+      linha('Recebido da VW', vw.entrou, 'entrada'),
+      linha('Gasto a serviço da VW', vw.saiu, 'saida')),
+    textoDif ? h('p', { class: 'pequeno' }, textoDif) : null,
+    acum ? h('p', { class: 'sec pequeno' }, acum > 0
+      ? `Somando todos os meses até aqui: sobra ${moeda(acum)} de dinheiro da VW na conta.`
+      : `Somando todos os meses até aqui: a VW ainda deve ${moeda(-acum)} de reembolso.`) : null,
+    h('p', { class: 'sec pequeno' }, 'É dinheiro da empresa: fica fora do salário e das contas da família. ',
+      'Gasto de trabalho: escolha a pessoa "VW".'));
+}
+
 function resultadoDoMes(d) {
   const sobra = d.entradas - d.saidas;
   const maior = Math.max(d.entradas, d.saidas, 1);
@@ -183,16 +214,17 @@ function resultadoDoMes(d) {
 
 async function detalhe(fatia, tipo, redesenhar, sentido = 'saida') {
   const ids = fatia.outros ? fatia.outros : [fatia];
-  const params = { mes: mesSel, ...(sentido === 'entrada' ? { tipo: 'entrada' } : {}) };
+  const params = { mes: mesSel, ...(sentido === 'entrada' ? { tipo: 'entrada' } : {}), ...(tipo === 'empresa' ? { empresa: 'true' } : {}) };
   // "Outros" agrega várias linhas: busca cada uma e junta
   const respostas = await Promise.all(ids.map((f) => api('/api/dashboard/detalhe', {
-    params: { ...params, [tipo === 'pessoa' ? 'pessoa_id' : tipo === 'categoria' ? 'categoria_id' : 'dia']: tipo === 'dia' ? f.dia : f.id },
+    params: tipo === 'empresa' ? params
+      : { ...params, [tipo === 'pessoa' ? 'pessoa_id' : tipo === 'categoria' ? 'categoria_id' : 'dia']: tipo === 'dia' ? f.dia : f.id },
   })));
   const quebra = respostas.flatMap((r) => r.quebra);
   const lancs = respostas.flatMap((r) => r.lancamentos).sort((a, b) => b.data.localeCompare(a.data));
   const total = respostas.reduce((a, r) => a + r.total, 0);
 
-  const tituloQuebra = tipo === 'categoria' ? 'Subcategorias' : 'Com o que foi gasto';
+  const tituloQuebra = tipo === 'categoria' ? 'Subcategorias' : sentido === 'entrada' ? 'Por tipo' : 'Com o que foi gasto';
   const reabrir = () => { redesenhar(); };
   abrirSheet(`${fatia.nome} — ${mesNome(mesSel)}`, h('div', {},
     h('p', {}, h('strong', { class: 'num' }, moeda(total)), h('span', { class: 'sec' }, ` em ${lancs.length} lançamento(s)`)),
