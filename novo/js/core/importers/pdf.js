@@ -2,7 +2,8 @@
 // Cada layout de banco é um objeto {nome, reconhece(paginas), ler(paginas)} em LEITORES.
 // Só a tabela de lançamentos é lida (os "futuros" à parte, para a Previsão) e o saldo do topo;
 // nome, CPF, agência, conta e rodapé são descartados.
-import { ErroImportacao, parseData, parseValor } from '../util.js';
+import { ErroImportacao, normalizar, parseData, parseValor } from '../util.js';
+import { lerCsvItauConsolidado } from './csv.js';
 
 const DATA = /^\d{2}\/\d{2}\/\d{4}$/;
 const DINHEIRO = /^-?[\d.]+,\d{2}$/;
@@ -297,7 +298,118 @@ export const LeitorItauCartao = {
   },
 };
 
-export const LEITORES = [LeitorItauContaCorrente, LeitorItauCartao];
+
+// ---- PDF "Lançamentos Consolidados" (conta corrente + cartão numa tabela só) ------------------------
+// Colunas: Data | Estabelecimento / Descrição | Tipo / Meio | Parcela | Categoria | Origem | Valor (R$).
+// É o mesmo conteúdo do CSV consolidado do Itaú: as linhas viram linhas desse CSV e seguem pelo mesmo leitor
+// (compras do cartão = lançamentos; pagamento da fatura e linhas da conta corrente não entram).
+// Datas "—" (o arquivo diz que faltou a data no recorte da tela): recebem a data da próxima linha datada
+// da lista (a lista vem da mais nova para a mais antiga) e o app avisa para conferir.
+// O total da fatura NÃO vira previsto: o arquivo pode ter só parte das compras.
+const CAB_CONSOLIDADO = ['DATA', 'ESTABELECIMENTO', 'TIPO', 'PARCELA', 'CATEGORIA', 'ORIGEM', 'VALOR'];
+const SEM_DATA = /^[—–-]$/;
+const MESES_ABREV = ['JAN', 'FEV', 'MAR', 'ABR', 'MAI', 'JUN', 'JUL', 'AGO', 'SET', 'OUT', 'NOV', 'DEZ'];
+
+export const LeitorConsolidado = {
+  nome: 'Lançamentos consolidados (conta + cartão)',
+
+  reconhece(paginas) {
+    const t = normalizar(paginas.slice(0, 2).map((p) => p.texto).join(' '));
+    return /\bESTABELECIMENTO\b/.test(t) && /\bORIGEM\b/.test(t) && /\bCATEGORIA\b/.test(t) && /\bPARCELA\b/.test(t) && /\bVALOR\b/.test(t) && /\bDATA\b/.test(t);
+  },
+
+  /** Posição x de cada coluna, pelo cabeçalho (que ocupa até 3 linhas). */
+  colunas(linhas) {
+    for (let i = 0; i < linhas.length; i++) {
+      const bloco = linhas.slice(i, i + 3).flat();
+      const x = {};
+      for (const nome of CAB_CONSOLIDADO) {
+        const w = bloco.find((p) => normalizar(p.text) === nome);
+        if (w) x[nome] = w.x0;
+      }
+      if (CAB_CONSOLIDADO.every((n) => x[n] !== undefined)) {
+        const fim = Math.max(...linhas.slice(i, i + 3).map((l) => l[0].top));
+        return { x, fim };
+      }
+    }
+    return null;
+  },
+
+  ler(paginas) {
+    const linhasCsv = [['Data', 'Origem', 'Estabelecimento / Descrição', 'Meio / Tipo', 'Parcela', 'Valor (R$)', 'Status']];
+    const registros = [];
+    for (const p of paginas) {
+      const linhas = agruparLinhas(p.palavras);
+      const cab = this.colunas(linhas);
+      if (!cab) continue;
+      const { x } = cab;
+      const limValor = x.VALOR - 30;
+      const coluna = (w) => {
+        if (w.x0 >= limValor && DINHEIRO.test(w.text)) return 'valor';
+        if (w.x0 >= x.ORIGEM - 3) return 'origem';
+        if (w.x0 >= x.CATEGORIA - 3) return 'categoria';
+        if (w.x0 >= x.PARCELA - 3) return 'parcela';
+        if (w.x0 >= x.TIPO - 3) return 'tipo';
+        if (w.x0 >= x.ESTABELECIMENTO - 3) return 'descricao';
+        return 'data';
+      };
+      let atual = null;
+      for (const l of linhas) {
+        if (l[0].top <= cab.fim) continue;
+        const txt = normalizar(texto(l));
+        if (/^NOTAS SOBRE/.test(txt)) break;
+        if (/\bPAGE \d+ OF \d+\b/.test(txt) || /^PAGINA \d+/.test(txt)) continue;
+        const cels = { data: [], descricao: [], tipo: [], parcela: [], categoria: [], origem: [], valor: [] };
+        for (const w of l) cels[coluna(w)].push(w.text);
+        const inicio = cels.valor.length && cels.data.length;
+        if (inicio) {
+          atual = cels;
+          registros.push(atual);
+        } else if (atual) {
+          for (const k of ['descricao', 'tipo', 'parcela', 'categoria', 'origem']) atual[k].push(...cels[k]);
+        }
+      }
+    }
+    if (!registros.length) throw new ErroImportacao('Não encontrei lançamentos na tabela "Lançamentos consolidados".');
+    // datas que faltam: a da próxima linha datada (lista da mais nova para a mais antiga)
+    const datas = registros.map((r) => r.data.join(' '));
+    let semData = 0;
+    for (let i = 0; i < registros.length; i++) {
+      if (!SEM_DATA.test(datas[i]) && datas[i]) continue;
+      const prox = datas.slice(i + 1).find((d) => DATA.test(d)) || datas.slice(0, i).reverse().find((d) => DATA.test(d));
+      if (!prox) continue;
+      registros[i].data = [prox];
+      registros[i].semData = true;
+    }
+    const juntar = (a) => a.filter((w) => !SEM_DATA.test(w)).join(' ').replace(/\s+/g, ' ').trim();
+    const mesesAbertos = new Set();
+    for (const r of registros) {
+      let origem = r.origem.join(' ').replace(/\s+/g, ' ').trim();
+      // "Itau Uniclass Black 5695 (Fatura Jan 27)" -> "Cartão Itau Uniclass Black 5695 (Fatura Jan/27)"
+      const f = origem.match(/^(.*?)\s*\(Fatura\s+([A-Za-zç]{3})\s*\/?\s*(\d{2,4})\)\s*$/i);
+      if (f) {
+        origem = `Cartão ${f[1].replace(/^Cart[ãa]o\s+/i, '')} (Fatura ${f[2]}/${f[3]})`;
+        const n = MESES_ABREV.indexOf(normalizar(f[2]).slice(0, 3)) + 1;
+        const ano = f[3].length === 2 ? 2000 + Number(f[3]) : Number(f[3]);
+        if (n) mesesAbertos.add(`${ano}-${String(n).padStart(2, '0')}`);
+      }
+      const desc = juntar(r.descricao);
+      if (r.semData && !/PAGAMENTO|PGTO/.test(normalizar(desc))) semData++;
+      linhasCsv.push([r.data.join(' '), origem, desc, juntar(r.tipo), juntar(r.parcela), r.valor.join(''), '']);
+    }
+    const res = lerCsvItauConsolidado(linhasCsv);
+    res.formato = 'pdf';
+    // tira o "total da fatura aberta" (soma das compras deste arquivo); "Próximas faturas", se houver, ficam
+    res.previstos = (res.previstos || []).filter((pv) => !(pv.alvo === 'cartao' && mesesAbertos.has(pv.fatura)));
+    if (semData) {
+      res.avisos.push(`${semData} lançamento(s) estava(m) sem data no arquivo: usei a data da linha seguinte da lista. Confira as datas em Lançamentos.`);
+    }
+    res.avisos.push('O total da fatura não foi alterado na Previsão (este arquivo pode não ter todas as compras).');
+    return res;
+  },
+};
+
+export const LEITORES = [LeitorItauContaCorrente, LeitorItauCartao, LeitorConsolidado];
 
 /** getDocument: função do pdf.js (injetada para funcionar no navegador e nos testes em Node). */
 export async function lerPdf(bytes, getDocument) {
@@ -323,7 +435,7 @@ export async function lerPdf(bytes, getDocument) {
       throw new ErroImportacao('PDF sem texto (provavelmente escaneado). Use o PDF baixado do app/site do banco.');
     }
     const leitor = LEITORES.find((l) => l.reconhece(paginas));
-    if (!leitor) throw new ErroImportacao('Layout de PDF não reconhecido. Por enquanto: extrato de conta corrente Itaú e fatura do cartão Itaú.');
+    if (!leitor) throw new ErroImportacao('Layout de PDF não reconhecido. Por enquanto: extrato de conta corrente Itaú, fatura do cartão Itaú e "Lançamentos consolidados".');
     return leitor.ler(paginas);
   } finally {
     await tarefa.destroy();

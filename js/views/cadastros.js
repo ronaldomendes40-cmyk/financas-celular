@@ -5,7 +5,7 @@ import { bloquear } from '../app.js';
 import { abrirSheet, confirmar, h, pedir, toast } from '../ui.js';
 
 // Mostrada em Cadastros > Segurança: ajuda a saber se o celular já pegou a atualização.
-const VERSAO_APP = '2026.12.09-7';
+const VERSAO_APP = '2026.12.12-1';
 
 export async function viewCadastros(main) {
   const dados = await cadastros(true);
