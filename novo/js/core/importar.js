@@ -8,6 +8,7 @@ import { lerOfx } from './importers/ofx.js';
 import { lerPdf } from './importers/pdf.js';
 import { ehXlsAntigo, ehZip, xlsxParaCsv } from './importers/xlsx.js';
 import { mascarar } from './masking.js';
+import { completarFatura } from './faturas.js';
 import { gerarParcelas, parcelaJaCriada } from './parcelas.js';
 import { ehSalario } from './previsao.js';
 import { classificarNovo } from './regras.js';
@@ -93,6 +94,7 @@ const diasEntre = (a, b) => Math.abs(Date.parse(a) - Date.parse(b)) / 86400000;
 export async function analisar(db, resultado, conta) {
   const ks = await chaves(resultado, conta.id);
   const existentes = new Set(db.lancamentos.map((l) => l.chave_dedup).filter(Boolean));
+  const porChave = new Map(db.lancamentos.filter((l) => l.conta_id === conta.id && l.chave_dedup).map((l) => [l.chave_dedup, l.id]));
   const ignorados = new Set(db.documentos.filter((d) => d.conta_id === conta.id && d.status !== 'desfeito')
     .flatMap((d) => (d.ignorados || []).map((x) => x.chave)));
   const outraFonte = duplicadosDeOutraFonte(db, conta.id, resultado.fonte || resultado.formato, resultado.transacoes, ks);
@@ -102,10 +104,10 @@ export async function analisar(db, resultado, conta) {
   return resultado.transacoes.map((t, i) => {
     const descricao = mascarar(t.descricao).slice(0, 300);
     const item = { i, data: t.data, valor: t.valor, descricao, tipo_transacao: mascarar(t.tipoTransacao) || null, chave: ks[i], situacao: 'novo', motivo: null };
-    if (existentes.has(ks[i])) return { ...item, situacao: 'ja_existe', motivo: 'já importado antes' };
+    if (existentes.has(ks[i])) return { ...item, situacao: 'ja_existe', existente_id: porChave.get(ks[i]) ?? null, motivo: 'já importado antes' };
     existentes.add(ks[i]);
     if (jaCriada(t, descricao)) return { ...item, situacao: 'ja_existe', parcela_criada: true, motivo: 'parcela que o app já tinha criado (recebe a data e o valor da fatura)' };
-    if (outraFonte.has(i)) return { ...item, situacao: 'ja_existe', motivo: 'já veio por outro arquivo (mesmo valor e mesma data, ou data bem perto)' };
+    if (outraFonte.has(i)) return { ...item, situacao: 'ja_existe', existente_id: outraFonte.get(i), motivo: 'já veio por outro arquivo (mesmo valor e mesma data, ou data bem perto)' };
     if (ignorados.has(ks[i])) return { ...item, situacao: 'ignorado_antes', motivo: 'você deixou de fora numa importação anterior' };
     const parecido = candidatos.find((l) => !usados.has(l.id) && (l.tipo === 'entrada' ? l.valor_centavos : -l.valor_centavos) === t.valor
       && diasEntre(l.data, t.data) <= 3);
@@ -162,11 +164,17 @@ export function gravar(db, resultado, conta, itens, escolhas = null, meta = {}) 
     quem_importou: meta.quem || null, importado_em: agoraIso(), importacao_id: imp.id,
   });
   const jaCriada = parcelaJaCriada(db, conta.id);
+  const cartao = conta.tipo === 'cartao';
   let porRegra = 0, pendentes = 0, novos = 0, corrigidos = 0;
   const inseridos = [];
   for (const it of itens) {
     const t = resultado.transacoes[it.i];
-    if (it.situacao === 'ja_existe') { if (it.parcela_criada) jaCriada(t, it.descricao); continue; }
+    if (it.situacao === 'ja_existe') {
+      if (it.parcela_criada) jaCriada(t, it.descricao);
+      // já existe: NÃO mexe em nada (só completa a data da compra e a fatura, se estiverem vazias)
+      else if (it.existente_id != null) completarFatura(db, obter(db, 'lancamentos', it.existente_id), t);
+      continue;
+    }
     const e = escolhas ? escolhas.get(it.i) : null;
     const incluir = e && typeof e.incluir === 'boolean' ? e.incluir : incluiPorPadrao(it.situacao) || !escolhas;
     if (!incluir) {
@@ -187,6 +195,7 @@ export function gravar(db, resultado, conta, itens, escolhas = null, meta = {}) 
       categoria_id: null, pessoa_id: null, motivo: null, conta_id: conta.id, origem: resultado.formato,
       fitid: t.fitid || null, chave_dedup: it.chave, importacao_id: imp.id, documento_id: doc.id, corrigido_na_revisao: corrigido || undefined,
       classificado_por: null, criado_em: agoraIso(),
+      data_compra: cartao ? t.dataCompra || null : null, fatura: cartao ? t.fatura || null : null,
     });
     if (classificarNovo(db, l)) porRegra++;
     if (estaPendente(db, l)) pendentes++;
@@ -270,22 +279,22 @@ function guardarSaldoDoDia(db, conta, resultado, importacaoId) {
  * 3. data incerta no arquivo (`dataAprox`): mesmo valor dentro do intervalo, a data mais perto;
  * 4. mesmo valor e mesma descrição (sem espaços e sem o nº da parcela) até 7 dias de diferença (arquivos
  *    montados de telas, que às vezes erram o dia).
- * Devolve o conjunto dos índices das transações que já existem.
+ * Devolve um Map: índice da transação que já existe -> id do lançamento existente.
  */
 export function duplicadosDeOutraFonte(db, contaId, fonte, transacoes, chavesDasTransacoes) {
   const fonteDe = (l) => (obter(db, 'importacoes', l.importacao_id) || {}).fonte || l.origem;
   const so = (d) => normalizar(mascarar(d || '')).replace(/\s*\d{2}\/\d{2}$/, '').replace(/[^A-Z0-9]/g, '');
   const lista = db.lancamentos
     .filter((l) => l.conta_id === contaId && !['manual', 'parcela'].includes(l.origem) && fonteDe(l) !== fonte)
-    .map((l) => ({ data: l.data, valor: l.tipo === 'entrada' ? l.valor_centavos : -l.valor_centavos, chave: l.chave_dedup, desc: so(l.descricao), usado: false }));
+    .map((l) => ({ id: l.id, data: l.data, valor: l.tipo === 'entrada' ? l.valor_centavos : -l.valor_centavos, chave: l.chave_dedup, desc: so(l.descricao), usado: false }));
   const dias = (a, b) => Math.abs(Date.parse(a) - Date.parse(b)) / 86400000;
-  const dup = new Set();
+  const dup = new Map(); // índice da transação -> id do lançamento que já existe
   const pular = new Set(); // transações que já existem pela chave
   const passada = (condicao, escolher = (cs) => cs[0]) => transacoes.forEach((t, i) => {
     if (dup.has(i) || pular.has(i)) return;
     const cs = lista.filter((c) => !c.usado && c.valor === t.valor && condicao(c, t, i));
     const x = cs.length ? escolher(cs, t) : null;
-    if (x) { x.usado = true; dup.add(i); }
+    if (x) { x.usado = true; dup.set(i, x.id); }
   });
   const perto = (cs, t) => cs.sort((a, b) => dias(a.data, t.data) - dias(b.data, t.data))[0];
   const chavesSet = chavesDasTransacoes || [];

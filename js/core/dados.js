@@ -1,5 +1,6 @@
 // Modelo de dados em memória (o cofre persiste tudo criptografado).
 // Dinheiro sempre em centavos inteiros e positivos; o sentido fica em `tipo`.
+import { dataCompra, faturaDe } from './faturas.js';
 
 export const PESSOAS = ['Sarah', 'Ronaldo', 'Lucas', 'Isabela', 'Todos'];
 export const TRANSFERENCIA = 'Transferência / Pagamento de fatura';
@@ -107,7 +108,9 @@ export function nomeCategoria(db, id) {
 export function lancamentoOut(db, l) {
   const pessoa = obter(db, 'pessoas', l.pessoa_id);
   const conta = obter(db, 'contas', l.conta_id);
+  const f = faturaDe(db, l); // só cartão: data da compra e mês da fatura
   return {
+    data_compra: f ? dataCompra(l) : null, fatura: f ? f.fatura : null, fatura_estimada: f ? f.estimada : null,
     id: l.id, data: l.data, valor_centavos: l.valor_centavos, tipo: l.tipo, descricao: l.descricao,
     tipo_transacao: l.tipo_transacao, categoria_id: l.categoria_id, categoria: nomeCategoria(db, l.categoria_id),
     pessoa_id: l.pessoa_id, pessoa: pessoa ? pessoa.nome : null, motivo: l.motivo,

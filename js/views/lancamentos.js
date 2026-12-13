@@ -1,7 +1,7 @@
 // Lista de lançamentos do mês, com filtro de pendentes e busca.
 import { api } from '../api.js';
 import { atualizarBadge } from '../app.js';
-import { carregando, dataExtenso, erroBox, h, mesAtual, moeda, seletorMes } from '../ui.js';
+import { carregando, dataExtenso, erroBox, h, mesAtual, moeda, seletorMes, textoCompraFatura } from '../ui.js';
 import { abrirEditor } from './editor.js';
 
 const estado = { mes: mesAtual(), pendentes: false, busca: '', todosMeses: false };
@@ -67,7 +67,8 @@ function renderLista(itens, recarregar) {
       h('div', { class: 'cresce' },
         h('div', { class: 'desc' }, l.descricao),
         h('div', { class: 'pequeno' }, ...chips, l.tipo_transacao ? h('span', { class: 'sec' }, l.tipo_transacao) : null,
-          l.origem === 'parcela' ? h('span', { class: 'sec' }, 'parcela criada pelo app') : null)),
+          l.origem === 'parcela' ? h('span', { class: 'sec' }, 'parcela criada pelo app') : null),
+        textoCompraFatura(l) ? h('div', { class: 'pequeno sec' }, textoCompraFatura(l)) : null),
       h('span', { class: `num ${l.tipo === 'entrada' ? 'entrada-tx' : ''}` },
         `${l.tipo === 'entrada' ? '+' : '−'} ${moeda(l.valor_centavos)}`))));
   }

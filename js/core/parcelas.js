@@ -63,6 +63,8 @@ export function gerarParcelas(db, l, importacaoId = l.importacao_id ?? null) {
       tipo_transacao: l.tipo_transacao, destino: l.destino, categoria_id: l.categoria_id, pessoa_id: l.pessoa_id,
       motivo: l.motivo, conta_id: l.conta_id, origem: 'parcela', fitid: null, chave_dedup: null,
       importacao_id: importacaoId, classificado_por: classificado ? 'regra' : null, criado_em: agoraIso(),
+      // mesma compra: mesma data da compra; a fatura anda um mês por parcela
+      data_compra: l.data_compra || null, fatura: l.fatura ? somaMeses(l.fatura, j - p.k) : null,
     });
     n++;
   }
@@ -85,6 +87,8 @@ export function parcelaJaCriada(db, contaId) {
     usadas.add(g.id);
     g.data = t.data;
     g.valor_centavos = Math.abs(t.valor);
+    if (t.dataCompra) g.data_compra = t.dataCompra;
+    if (t.fatura) g.fatura = t.fatura;
     return true;
   };
 }

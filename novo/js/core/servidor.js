@@ -3,6 +3,7 @@
 import { categoriaTransferencia, estaPendente, inserir, lancamentoOut, nomeCategoria, obter, remover, tipoPessoaPadrao, TIPOS_PESSOA } from './dados.js';
 import { destino, destinoLancamento } from './destino.js';
 import { exportarCsv } from './exportar.js';
+import { faturas } from './faturas.js';
 import { analisar, conferencia, conferirTipo, gravar, importar, lerArquivo, tipoDocumento } from './importar.js';
 import { mascarar } from './masking.js';
 import { marcaParcela, propagarClassificacao, somaMesesData } from './parcelas.js';
@@ -411,6 +412,15 @@ export function criarServidor(cofre, { getDocument } = {}) {
   };
   const umPrevisto = (db, x) => previstoOut(db, x, hojeLocal(), previstosRealizados(db));
   rota('GET', '/api/previsao', ({ db }) => previsao(db, hojeLocal()));
+  // ---- faturas dos cartões mês a mês (data da compra x mês da fatura) ----
+  rota('GET', '/api/faturas', ({ db, params }) => {
+    const inicio = params.inicio || hojeLocal().slice(0, 7);
+    intervaloMes(inicio);
+    const meses = Math.min(Math.max(Number(params.meses) || 6, 1), 24);
+    return faturas(db, inicio, meses).map((m) => ({
+      ...m, cartoes: m.cartoes.map((c) => ({ ...c, itens: c.itens.map((l) => lancamentoOut(db, l)) })),
+    }));
+  });
   rota('GET', '/api/previstos', ({ db }) => {
     const hoje = hojeLocal();
     const realizados = previstosRealizados(db);

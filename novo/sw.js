@@ -1,7 +1,7 @@
 // Service worker: guarda o app inteiro (HTML/CSS/JS/ícones/leitor de PDF) para funcionar sem internet.
 // Os dados financeiros NÃO passam por aqui: ficam criptografados no IndexedDB do aparelho.
 // Ao adicionar/remover um arquivo, atualizar CASCA e subir VERSAO (um teste confere a lista).
-const VERSAO = 'financas-novo-v9';
+const VERSAO = 'financas-novo-v10';
 const CASCA = [
   'css/app.css',
   'icons/icon-192.png',
@@ -18,6 +18,7 @@ const CASCA = [
   'js/core/destino.js',
   'js/core/exemplo.js',
   'js/core/exportar.js',
+  'js/core/faturas.js',
   'js/core/fluxo.js',
   'js/core/importar.js',
   'js/core/importers/csv.js',
@@ -37,6 +38,7 @@ const CASCA = [
   'js/views/cadastros.js',
   'js/views/dashboard.js',
   'js/views/editor.js',
+  'js/views/faturas.js',
   'js/views/fluxo.js',
   'js/views/identificar.js',
   'js/views/importar.js',

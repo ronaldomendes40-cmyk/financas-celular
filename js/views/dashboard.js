@@ -13,16 +13,18 @@ export async function viewDashboard(main) {
   const mudarMes = (m) => { mesSel = m; main.replaceChildren(); viewDashboard(main); };
   const desenhar = async () => {
     corpo.replaceChildren(carregando());
-    let d, p = null;
+    let d, p = null, f = null;
     try {
-      [d, p] = await Promise.all([
+      [d, p, f] = await Promise.all([
         api('/api/dashboard', { params: { mes: mesSel } }),
         mesSel === mesAtual() ? api('/api/previsao').catch(() => null) : null,
+        mesSel === mesAtual() ? api('/api/faturas', { params: { meses: 6 } }).catch(() => null) : null,
       ]);
     } catch (e) { corpo.replaceChildren(erroBox(e)); return; }
     const hoje = mesSel === mesAtual() ? new Date().getDate() : null;
     corpo.replaceChildren(...[
       p ? situacaoHoje(p) : null,
+      f ? faturasCartoes(f) : null,
       resultadoDoMes(d),
       h('section', { class: 'card' }, h('h2', {}, 'Gastos dos últimos 6 meses'),
         colunasMeses(d.historico, { selecionado: mesSel, aoClicar: (m) => { if (m !== mesSel) mudarMes(m); } }),
@@ -46,6 +48,18 @@ export async function viewDashboard(main) {
   };
   main.append(seletorMes(mesSel, mudarMes), corpo);
   await desenhar();
+}
+
+/** Faturas dos cartões dos próximos meses (total de cada mês, com as parcelas); detalhe em #/faturas. */
+function faturasCartoes(f) {
+  const meses = f.filter((m) => m.cartoes.length).slice(0, 4);
+  if (!meses.length) return null;
+  return h('section', { class: 'card situacao' }, h('h2', {}, 'Faturas dos cartões'),
+    h('ul', { class: 'lista' }, meses.map((m) => h('li', {}, h('a', { class: 'linha entre', href: `#/faturas?mes=${m.mes}` },
+      h('span', { class: 'cresce' }, `Fatura de ${nomeMes(m.mes)}`,
+        h('span', { class: 'sec pequeno bloco-sub' }, m.cartoes.map((c) => c.cartao).join(' + '))),
+      h('b', { class: 'num' }, moeda(m.total)))))),
+    h('button', { class: 'btn bloco', type: 'button', onclick: () => { location.hash = '#/faturas'; } }, 'Ver faturas e datas das compras ›'));
 }
 
 /** Saldo de hoje, cartões a pagar e como termina este mês e o próximo (detalhe em #/previsao). */

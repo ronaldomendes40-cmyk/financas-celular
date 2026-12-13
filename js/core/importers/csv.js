@@ -186,7 +186,8 @@ export function lerCsvItauConsolidado(linhas, apelidoConta = '') {
       if (valor < 0 && /PAGAMENTO|PGTO/.test(`${normalizar(desc)} ${parcela} ${status}`)) { pagamentos++; ignorados++; continue; }
       const k = parcela.match(/PARCELA (\d+) DE (\d+)/);
       const descricao = k ? `${desc} ${String(k[1]).padStart(2, '0')}/${String(k[2]).padStart(2, '0')}` : desc;
-      transacoes.push({ data: dataDaParcela(data, descricao), valor: -valor, descricao, tipoTransacao: null, fitid: null });
+      transacoes.push({ data: dataDaParcela(data, descricao), valor: -valor, descricao, tipoTransacao: null, fitid: null,
+        dataCompra: data, fatura: f ? f.mes : null });
       if (f) faturas.set(f.mes, { rotulo: f.rotulo, total: (faturas.get(f.mes)?.total || 0) + valor });
     } else { outros++; ignorados++; }
   }

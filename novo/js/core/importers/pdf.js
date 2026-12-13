@@ -276,9 +276,11 @@ export const LeitorItauCartao = {
           const ano = +d[2] > venc.mes ? venc.ano - 1 : venc.ano;
           let data;
           try { data = parseData(`${d[1]}/${d[2]}/${ano}`); } catch { falhas++; continue; }
+          const compra = data;
           data = dataDaParcela(data, desc);
           // fatura: positivo é gasto (saída); "-" é crédito
-          transacoes.push({ data, valor: negativo ? centavos : -centavos, descricao: desc, tipoTransacao: null, fitid: null });
+          transacoes.push({ data, valor: negativo ? centavos : -centavos, descricao: desc, tipoTransacao: null, fitid: null,
+            dataCompra: compra, fatura: `${venc.ano}-${String(venc.mes).padStart(2, '0')}` });
         }
       });
     }
@@ -532,7 +534,8 @@ export const LeitorDemonstrativo = {
       const desc = r.descricao.join(' ').replace(/\s+/g, ' ').trim();
       const k = normalizar(r.modalidade.join(' ')).match(/PARCELA (\d+) DE (\d+)/);
       const descricao = k ? `${desc} ${String(k[1]).padStart(2, '0')}/${String(k[2]).padStart(2, '0')}` : desc;
-      const t = { data: dataDaParcela(d.data, descricao), valor: negativo ? centavos : -centavos, descricao, tipoTransacao: null, fitid: null };
+      const t = { data: dataDaParcela(d.data, descricao), valor: negativo ? centavos : -centavos, descricao, tipoTransacao: null, fitid: null,
+        dataCompra: d.data, fatura: `${fatura.ano}-${String(fatura.mes).padStart(2, '0')}` };
       if (d.aprox) {
         aproximadas++;
         const desloca = (iso) => dataDaParcela(iso, descricao);

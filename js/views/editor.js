@@ -1,6 +1,6 @@
 // Edição/classificação de um lançamento + "Aplicar aos outros meses" (prévia e desfazer).
 import { api, cadastros } from '../api.js';
-import { abrirSheet, confirmar, dataBr, fecharSheet, h, lerValor, moeda, toast } from '../ui.js';
+import { abrirSheet, confirmar, dataBr, fecharSheet, h, lerValor, moeda, toast, textoCompraFatura } from '../ui.js';
 
 const origemTexto = (o) => (o === 'manual' ? 'manual' : o === 'parcela' ? 'parcela criada pelo app' : `importado (${o.toUpperCase()})`);
 
@@ -81,7 +81,8 @@ export async function abrirEditor(l, aoMudar) {
     h('div', { class: 'linha entre' },
       h('strong', { class: 'cresce' }, l.descricao),
       h('span', { class: `num ${l.tipo === 'entrada' ? 'entrada-tx' : ''}` }, `${l.tipo === 'entrada' ? '+' : '−'} ${moeda(l.valor_centavos)}`)),
-    h('div', { class: 'sec pequeno' }, [dataBr(l.data), l.tipo_transacao, l.conta, origemTexto(l.origem)].filter(Boolean).join(' · '))),
+    h('div', { class: 'sec pequeno' }, [dataBr(l.data), l.tipo_transacao, l.conta, origemTexto(l.origem)].filter(Boolean).join(' · ')),
+    textoCompraFatura(l) ? h('div', { class: 'sec pequeno' }, textoCompraFatura(l)) : null),
   ...blocoManual,
   h('label', { class: 'campo' }, 'Categoria', catSel),
   h('label', { class: 'campo' }, 'Pessoa', pessoaSel),

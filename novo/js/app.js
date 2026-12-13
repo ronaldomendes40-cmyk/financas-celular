@@ -10,6 +10,7 @@ import { viewNovo } from './views/novo.js';
 import { viewImportar } from './views/importar.js';
 import { viewCadastros } from './views/cadastros.js';
 import { viewPrevisao } from './views/previsao.js';
+import { viewFaturas } from './views/faturas.js';
 import { viewIdentificar } from './views/identificar.js';
 import { viewFluxo } from './views/fluxo.js';
 import { viewPessoa } from './views/pessoa.js';
@@ -21,6 +22,7 @@ const ROTAS = {
   '/importar': ['Central de Importação', viewImportar],
   '/cadastros': ['Cadastros', viewCadastros],
   '/previsao': ['Previsão', viewPrevisao],
+  '/faturas': ['Faturas dos cartões', viewFaturas],
   '/identificar': ['A identificar', viewIdentificar],
   '/fluxo': ['Fluxo do dinheiro', viewFluxo],
   '/pessoa': ['Por pessoa', viewPessoa],

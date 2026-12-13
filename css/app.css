@@ -305,3 +305,8 @@ button.kpi { text-align: left; cursor: pointer; }
 .caixa-empresa h3 { margin: 0 0 2px; font-size: 1rem; }
 .caixa-empresa .lista .item { padding: 6px 0; }
 .caixa-empresa p { margin: 4px 0; }
+
+/* Faturas dos cartões */
+.meses-fatura button { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 4px 10px; min-height: 52px; flex: 1 0 auto; }
+.meses-fatura button b { font-size: .8rem; }
+.situacao a.linha { color: inherit; text-decoration: none; }

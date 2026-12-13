@@ -160,3 +160,14 @@ export function confirmar(titulo, texto, textoOk = 'Confirmar') {
 
 export function carregando() { return h('p', { class: 'vazio' }, 'Carregando…'); }
 export function erroBox(e) { return h('p', { class: 'erro', role: 'alert' }, e.message || String(e)); }
+
+/** "jan/2027" a partir de "2027-01". */
+export function mesCurto(mes) {
+  const [a, m] = mes.split('-').map(Number);
+  return `${['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'][m - 1]}/${a}`;
+}
+/** Despesa no cartão: "Compra em dd/mm/aaaa · Fatura jan/2027" ("estimada" quando o arquivo não disse). Fora do cartão: null. */
+export function textoCompraFatura(l) {
+  if (!l.fatura) return null;
+  return `Compra em ${dataBr(l.data_compra || l.data)} · Fatura ${mesCurto(l.fatura)}${l.fatura_estimada ? ' (estimada)' : ''}`;
+}
