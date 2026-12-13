@@ -25,7 +25,7 @@ export async function viewDashboard(main) {
     corpo.replaceChildren(...[
       p ? situacaoHoje(p) : null,
       f ? faturasCartoes(f) : null,
-      resultadoDoMes(d),
+      resultadoDoMes(d, p),
       h('section', { class: 'card' }, h('h2', {}, 'Gastos dos últimos 6 meses'),
         colunasMeses(d.historico, { selecionado: mesSel, aoClicar: (m) => { if (m !== mesSel) mudarMes(m); } }),
         h('p', { class: 'sec pequeno' }, 'Aqui contam os gastos por data da compra (cartão incluído), sem pagamento de fatura.')),
@@ -202,24 +202,58 @@ function caixaEmpresa(vw, redesenhar) {
       'Gasto de trabalho: escolha a pessoa "VW".'));
 }
 
-function resultadoDoMes(d) {
+function resultadoDoMes(d, p) {
   const sobra = d.entradas - d.saidas;
   const maior = Math.max(d.entradas, d.saidas, 1);
   const barra = (v, cor) => { const t = h('span'); t.style.width = `${(v / maior) * 100}%`; t.style.background = cor; return h('span', { class: 'trilho' }, t); };
   return h('section', { class: 'card resultado' },
     h('h2', {}, `Resultado de ${nomeMes(d.mes)}`),
     !d.entradas && !d.saidas ? h('div', { class: 'valor-grande num' }, moeda(0))
-      : h('div', { class: `valor-grande num ${sobra >= 0 ? 'pos' : 'neg'}` }, `${sobra >= 0 ? 'Sobrou' : 'Faltou'} ${moeda(Math.abs(sobra))}`),
+      : h('div', { class: `valor-grande num ${sobra >= 0 ? 'pos' : 'neg'}` }, `${sobra >= 0 ? '+' : '−'} ${moeda(Math.abs(sobra))}`),
     h('p', { class: 'sec' }, !d.entradas && !d.saidas ? 'Nenhum lançamento neste mês ainda.'
-      : sobra >= 0 ? 'Entrou mais dinheiro do que saiu.' : `Você gastou ${moeda(-sobra)} a mais do que entrou.`),
+      : sobra >= 0 ? 'A família ganhou mais do que gastou no mês.' : `A família gastou ${moeda(-sobra)} a mais do que ganhou no mês.`),
     h('div', { class: 'comparacao' },
       h('span', {}, 'Entrou'), barra(d.entradas, 'var(--series-1)'), h('b', { class: 'num' }, moeda(d.entradas)),
       h('span', {}, 'Saiu'), barra(d.saidas, 'var(--series-2)'), h('b', { class: 'num' }, moeda(d.saidas))),
     h('p', { class: 'sec pequeno' }, `Salário ${moeda(d.salario)} · outras entradas ${moeda(d.entradas - d.salario)}`),
-    h('p', { class: 'sec pequeno' }, 'Este é só o resultado do mês (entrou menos saiu; compras do cartão na data da compra). ',
-      'O saldo da conta, com o que vem dos meses anteriores, está na Previsão.'),
+    h('p', { class: 'sec pequeno' }, 'Atenção: isto NÃO é o saldo da conta. É o que a família ganhou menos o que gastou no mês ',
+      '(compras do cartão no dia da compra). O saldo da conta está logo abaixo.'),
+    contaNoMes(d, p),
     d.pendentes ? h('button', { class: 'aviso-pend', type: 'button', onclick: () => { location.hash = `#/lancamentos?pendentes=1&mes=${d.mes}`; } },
       `${d.pendentes} lançamento(s) sem categoria ou pessoa. Toque para classificar: os números ficam mais certos.`) : null);
+}
+
+/**
+ * Saldo da conta corrente no mês: começou + entrou − saiu = saldo. Explica a diferença para o "resultado do mês"
+ * (pedido do usuário em 13/12/2026: o resultado era confundido com o saldo): a conta pode começar o mês negativa
+ * (limite) e paga a fatura do cartão das compras dos meses anteriores, que o resultado não conta.
+ */
+function contaNoMes(d, p) {
+  const c = (d.historico || []).find((x) => x.mes === d.mes)?.conta;
+  if (!c || (c.saldo_inicio == null && !c.entrou && !c.saiu)) {
+    return h('p', { class: 'sec pequeno' }, 'Importe o extrato da conta corrente (PDF do Itaú) para ver aqui o saldo da conta neste mês.');
+  }
+  const cls = (v) => (v < 0 ? 'neg' : 'pos');
+  const linha = (rotulo, sub, valor, classe = '', forte = false) => h('li', { class: `linha entre${forte ? ' forte' : ''}` },
+    h('span', { class: 'cresce' }, rotulo, sub ? h('span', { class: 'sec pequeno bloco-sub' }, sub) : null),
+    h('b', { class: `num ${classe}` }, valor));
+  const agora = d.mes === mesAtual();
+  if (c.saldo_inicio == null) {
+    return h('div', { class: 'conta-no-mes' }, h('h3', {}, `Na conta corrente em ${nomeMes(d.mes)}`),
+      h('p', { class: 'sec pequeno' }, 'O extrato importado começa no meio deste mês: não dá para saber com quanto a conta começou.'));
+  }
+  const fim = c.saldo_inicio + c.entrou - c.saiu;
+  const extrato = agora && p && p.conhecido ? `pelo último extrato importado (${dataBr(p.base)})` : null;
+  return h('div', { class: 'conta-no-mes' }, h('h3', {}, `Na conta corrente em ${nomeMes(d.mes)}`),
+    h('ul', { class: 'lista' },
+      linha('Começou o mês com', c.saldo_inicio < 0 ? 'negativo: usando o limite da conta' : null, moeda(c.saldo_inicio), cls(c.saldo_inicio)),
+      linha('+ Entrou na conta', c.salario ? `salário ${moeda(c.salario)}` : null, moeda(c.entrou)),
+      linha('− Saiu da conta', c.faturas ? `inclui ${moeda(c.faturas)} de fatura do cartão (compras de meses anteriores)` : null, moeda(c.saiu)),
+      linha(agora ? 'Saldo da conta agora' : 'Terminou o mês com', extrato, moeda(fim), cls(fim), true)),
+    h('p', { class: 'sec pequeno' }, 'Por que é diferente do valor acima: o saldo parte do que a conta já tinha no começo do mês',
+      c.saldo_inicio < 0 ? ' (estava negativa)' : '', ' e inclui o pagamento da fatura do cartão e as transferências; ',
+      'o resultado do mês conta as compras do cartão no dia em que foram feitas e não conta a fatura (senão contaria duas vezes).',
+      agora ? ' Se o saldo estiver diferente do banco, importe o extrato mais recente.' : ''));
 }
 
 async function detalhe(fatia, tipo, redesenhar, sentido = 'saida') {

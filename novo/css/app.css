@@ -367,3 +367,12 @@ button.kpi { text-align: left; cursor: pointer; }
 .meses-fatura button { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 4px 10px; min-height: 52px; flex: 1 0 auto; }
 .meses-fatura button b { font-size: .8rem; }
 .situacao a.linha { color: inherit; text-decoration: none; }
+
+/* Saldo da conta no mês (dentro do Resultado) */
+.conta-no-mes { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--borda); }
+.conta-no-mes h3 { margin: 0 0 4px; font-size: 1rem; }
+.conta-no-mes li { padding: 6px 0; }
+.conta-no-mes .neg { color: var(--perigo); }
+.conta-no-mes .pos { color: var(--ok); }
+.conta-no-mes .forte { font-weight: 700; }
+.conta-no-mes .forte .bloco-sub { font-weight: 400; }
