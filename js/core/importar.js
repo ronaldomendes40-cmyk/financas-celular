@@ -72,10 +72,10 @@ export async function importar(db, bytes, nomeArquivo, contaId, mapeamento, getD
   const ks = await chaves(resultado, conta.id);
   const existentes = new Set(db.lancamentos.map((l) => l.chave_dedup).filter(Boolean));
   const imp = inserir(db, 'importacoes', {
-    criado_em: agoraIso(), formato, conta_id: conta.id, lidos: resultado.transacoes.length, existentes: 0, novos: 0,
+    criado_em: agoraIso(), formato, fonte: resultado.fonte || formato, conta_id: conta.id, lidos: resultado.transacoes.length, existentes: 0, novos: 0,
   });
   let porRegra = 0, pendentes = 0, novos = 0;
-  const outroFormato = mesmoLancamentoEmOutroFormato(db, conta.id, formato);
+  const outraFonte = duplicadosDeOutraFonte(db, conta.id, resultado.fonte || formato, resultado.transacoes, ks);
   const jaCriada = parcelaJaCriada(db, conta.id);
   const inseridos = [];
   resultado.transacoes.forEach((t, i) => {
@@ -83,7 +83,7 @@ export async function importar(db, bytes, nomeArquivo, contaId, mapeamento, getD
     if (existentes.has(chave)) return; // já existe: NÃO mexe em nada
     const desc = mascarar(t.descricao).slice(0, 300);
     if (jaCriada(t, desc)) return;     // parcela que o app já tinha criado a partir da fatura anterior
-    if (outroFormato(t)) return;       // mesma data e valor já vieram por outro arquivo (ex.: CSV e depois o PDF da fatura)
+    if (outraFonte.has(i)) return;     // já veio por outro arquivo (ex.: CSV e depois o PDF da fatura)
     existentes.add(chave);
     const l = inserir(db, 'lancamentos', {
       data: t.data, valor_centavos: Math.abs(t.valor), tipo: t.valor > 0 ? 'entrada' : 'saida',
@@ -154,24 +154,46 @@ function guardarSaldoDoDia(db, conta, resultado, importacaoId) {
 
 /**
  * Dedup entre formatos: o mesmo lançamento pode chegar por arquivos diferentes (ex.: CSV da fatura em
- * aberto e, depois, o PDF da fatura fechada), com descrições diferentes. Numa mesma conta, uma transação
- * com a mesma data e o mesmo valor (com sinal) de um lançamento que veio de OUTRO formato é tratada
- * como já existente. Cada lançamento existente "casa" com uma transação só (duas compras iguais no dia).
+ * aberto e, depois, o PDF da fatura fechada), com descrições e às vezes datas diferentes. Numa mesma conta,
+ * compara com os lançamentos que vieram de OUTRA FONTE. Fonte = o tipo de arquivo, ou o layout quando o
+ * leitor diz (`resultado.fonte`, ex. "pdf-demonstrativo"): dois PDFs de layouts diferentes da mesma fatura
+ * também não duplicam. Em passadas, do mais certo para o menos certo (cada existente casa com uma transação só):
+ * 1. mesma chave (já existe; só marca como usado);
+ * 2. mesma data e mesmo valor (com sinal);
+ * 3. data incerta no arquivo (`dataAprox`): mesmo valor dentro do intervalo, a data mais perto;
+ * 4. mesmo valor e mesma descrição (sem espaços e sem o nº da parcela) até 7 dias de diferença (arquivos
+ *    montados de telas, que às vezes erram o dia).
+ * Devolve o conjunto dos índices das transações que já existem.
  */
-export function mesmoLancamentoEmOutroFormato(db, contaId, formato) {
-  const disponiveis = new Map();
-  for (const l of db.lancamentos) {
-    if (l.conta_id !== contaId || [formato, 'manual', 'parcela'].includes(l.origem)) continue;
-    const k = `${l.data}|${l.tipo === 'entrada' ? l.valor_centavos : -l.valor_centavos}`;
-    disponiveis.set(k, (disponiveis.get(k) || 0) + 1);
-  }
-  return (t) => {
-    const k = `${t.data}|${t.valor}`;
-    const n = disponiveis.get(k) || 0;
-    if (!n) return false;
-    disponiveis.set(k, n - 1);
-    return true;
-  };
+export function duplicadosDeOutraFonte(db, contaId, fonte, transacoes, chavesDasTransacoes) {
+  const fonteDe = (l) => (obter(db, 'importacoes', l.importacao_id) || {}).fonte || l.origem;
+  const so = (d) => normalizar(mascarar(d || '')).replace(/\s*\d{2}\/\d{2}$/, '').replace(/[^A-Z0-9]/g, '');
+  const lista = db.lancamentos
+    .filter((l) => l.conta_id === contaId && !['manual', 'parcela'].includes(l.origem) && fonteDe(l) !== fonte)
+    .map((l) => ({ data: l.data, valor: l.tipo === 'entrada' ? l.valor_centavos : -l.valor_centavos, chave: l.chave_dedup, desc: so(l.descricao), usado: false }));
+  const dias = (a, b) => Math.abs(Date.parse(a) - Date.parse(b)) / 86400000;
+  const dup = new Set();
+  const pular = new Set(); // transações que já existem pela chave
+  const passada = (condicao, escolher = (cs) => cs[0]) => transacoes.forEach((t, i) => {
+    if (dup.has(i) || pular.has(i)) return;
+    const cs = lista.filter((c) => !c.usado && c.valor === t.valor && condicao(c, t, i));
+    const x = cs.length ? escolher(cs, t) : null;
+    if (x) { x.usado = true; dup.add(i); }
+  });
+  const perto = (cs, t) => cs.sort((a, b) => dias(a.data, t.data) - dias(b.data, t.data))[0];
+  const chavesSet = chavesDasTransacoes || [];
+  // 1: chave igual (a transação já existe e não entra; o existente não pode casar com outra)
+  const daConta = new Set(db.lancamentos.filter((l) => l.conta_id === contaId).map((l) => l.chave_dedup).filter(Boolean));
+  transacoes.forEach((t, i) => {
+    if (!daConta.has(chavesSet[i])) return;
+    pular.add(i);
+    const x = lista.find((c) => !c.usado && c.chave === chavesSet[i]);
+    if (x) x.usado = true;
+  });
+  passada((c, t) => c.data === t.data);
+  passada((c, t) => !!t.dataAprox && c.data >= t.dataAprox.de && c.data <= t.dataAprox.ate, perto);
+  passada((c, t) => c.desc && c.desc === so(t.descricao) && dias(c.data, t.data) <= 7, perto);
+  return dup;
 }
 
 /**

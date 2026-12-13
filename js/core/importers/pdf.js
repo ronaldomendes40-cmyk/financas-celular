@@ -385,7 +385,7 @@ export const LeitorConsolidado = {
     const mesesAbertos = new Set();
     for (const r of registros) {
       let origem = r.origem.join(' ').replace(/\s+/g, ' ').trim();
-      // "Itau Uniclass Black 5695 (Fatura Jan 27)" -> "Cartão Itau Uniclass Black 5695 (Fatura Jan/27)"
+      // "Itau Uniclass Black 9999 (Fatura Jan 27)" -> "Cartão Itau Uniclass Black 9999 (Fatura Jan/27)"
       const f = origem.match(/^(.*?)\s*\(Fatura\s+([A-Za-zç]{3})\s*\/?\s*(\d{2,4})\)\s*$/i);
       if (f) {
         origem = `Cartão ${f[1].replace(/^Cart[ãa]o\s+/i, '')} (Fatura ${f[2]}/${f[3]})`;
@@ -399,6 +399,7 @@ export const LeitorConsolidado = {
     }
     const res = lerCsvItauConsolidado(linhasCsv);
     res.formato = 'pdf';
+    res.fonte = 'pdf-consolidado';
     // tira o "total da fatura aberta" (soma das compras deste arquivo); "Próximas faturas", se houver, ficam
     res.previstos = (res.previstos || []).filter((pv) => !(pv.alvo === 'cartao' && mesesAbertos.has(pv.fatura)));
     if (semData) {
@@ -409,7 +410,149 @@ export const LeitorConsolidado = {
   },
 };
 
-export const LEITORES = [LeitorItauContaCorrente, LeitorItauCartao, LeitorConsolidado];
+
+// ---- PDF "Demonstrativo Consolidado de Lançamentos" (fatura do cartão montada a partir de telas do app) -------
+// Cabeçalho "ITAU UNICLASS BLACK ••••9999 • FATURA JAN 27"; tabela Data | Estabelecimento / Descrição |
+// Modalidade | Valor, com datas "21 de ago" (ano pela fatura: mês depois do mês da fatura = ano anterior).
+// "Parcela k de n" (na Modalidade, às vezes em 2 linhas) vira o sufixo "kk/nn" e a data da cobrança, como nas
+// outras faturas; o app cria as parcelas que faltam (anteriores e próximas). A tabela "Pagamentos e Créditos" não
+// entra (o pagamento já aparece na conta corrente). Datas incertas do arquivo ("Ant. 21/nov", "09/10 dez",
+// "*" = data recortada da tela) ficam com a data escrita e um intervalo (`dataAprox`: entre a linha datada
+// anterior e a seguinte, porque a lista é cronológica; no real, "Ant. 21/nov" era 23/11), usado para não
+// duplicar o que já veio por outro arquivo; o app avisa para conferir.
+// Confere a soma com o "Subtotal — Compras e Parcelas".
+const CAB_DEMONSTRATIVO = ['DATA', 'ESTABELECIMENTO', 'MODALIDADE', 'VALOR'];
+
+function isoDe(ano, mes, dia) {
+  const ultimo = new Date(Date.UTC(ano, mes, 0)).getUTCDate();
+  return `${ano}-${String(mes).padStart(2, '0')}-${String(Math.min(Math.max(dia, 1), ultimo)).padStart(2, '0')}`;
+}
+
+function somaDias(iso, n) {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+/** "21 de ago" | "Ant. 21/nov" | "09/10 dez*" | "03 de dez*" -> {data, aprox?: {de, ate}} (null se não for data). */
+export function dataDoDemonstrativo(txt, fatura) {
+  const t = normalizar(txt).replace(/\s+/g, ' ').trim();
+  const mesDe = (abrev) => MESES_ABREV.indexOf(abrev.slice(0, 3)) + 1;
+  const anoDe = (mes) => (mes > fatura.mes ? fatura.ano - 1 : fatura.ano);
+  let m;
+  if ((m = t.match(/^(\d{1,2}) DE ([A-Z]{3,})(\*?)$/)) && mesDe(m[2])) {
+    const mes = mesDe(m[2]); const data = isoDe(anoDe(mes), mes, +m[1]);
+    return m[3] ? { data, aprox: { de: somaDias(data, -2), ate: somaDias(data, 2) } } : { data };
+  }
+  if ((m = t.match(/^ANT\.? ?(\d{1,2})\/([A-Z]{3,})\*?$/)) && mesDe(m[2])) {
+    const mes = mesDe(m[2]); const data = isoDe(anoDe(mes), mes, +m[1]);
+    return { data, aprox: { de: somaDias(data, -10), ate: data } };
+  }
+  if ((m = t.match(/^(\d{1,2})\/(\d{1,2}) ([A-Z]{3,})\*?$/)) && mesDe(m[3])) {
+    const mes = mesDe(m[3]); const ano = anoDe(mes);
+    return { data: isoDe(ano, mes, +m[1]), aprox: { de: isoDe(ano, mes, +m[1]), ate: isoDe(ano, mes, +m[2]) } };
+  }
+  return null;
+}
+
+export const LeitorDemonstrativo = {
+  nome: 'Demonstrativo consolidado de lançamentos (cartão)',
+
+  reconhece(paginas) {
+    const t = normalizar(paginas.slice(0, 2).map((p) => p.texto).join(' '));
+    return /\bDEMONSTRATIVO\b/.test(t) && /\bMODALIDADE\b/.test(t) && /\bESTABELECIMENTO\b/.test(t) && /\bFATURA [A-Z]{3} ?\/? ?\d{2,4}\b/.test(t);
+  },
+
+  fatura(paginas) {
+    const t = normalizar(paginas.map((p) => p.texto).join(' '));
+    const m = t.match(/\bFATURA ([A-Z]{3}) ?\/? ?(\d{2,4})\b/);
+    const mes = m ? MESES_ABREV.indexOf(m[1]) + 1 : 0;
+    if (!mes) throw new ErroImportacao('Não encontrei o mês da fatura (ex.: "FATURA JAN 27") neste demonstrativo.');
+    return { mes, ano: m[2].length === 2 ? 2000 + +m[2] : +m[2] };
+  },
+
+  ler(paginas) {
+    const fatura = this.fatura(paginas);
+    const registros = [];
+    let subtotal = null, fim = false, falhas = 0;
+    for (const p of paginas) {
+      if (fim) break;
+      const linhas = agruparLinhas(p.palavras);
+      let x = null, atual = null;
+      for (const l of linhas) {
+        const txt = normalizar(texto(l));
+        if (/^PAGAMENTOS E CREDITOS/.test(txt)) { fim = true; break; }
+        if (!x) {
+          const cab = {};
+          for (const nome of CAB_DEMONSTRATIVO) { const w = l.find((q) => normalizar(q.text) === nome); if (w) cab[nome] = w.x0; }
+          if (CAB_DEMONSTRATIVO.every((n) => cab[n] !== undefined)) x = cab;
+          continue;
+        }
+        if (/^SUBTOTAL/.test(txt)) {
+          const v = l.filter((w) => DINHEIRO.test(w.text.replace(/^-?R\$/, ''))).at(-1);
+          if (v && /COMPRAS/.test(txt)) subtotal = parseValor(v.text.replace(/^-?R\$/, ''));
+          atual = null;
+          continue;
+        }
+        if (/\bPAGE \d+ OF \d+\b/.test(txt) || /^PAGINA \d+/.test(txt) || /^DEMONSTRATIVO DE LANCAMENTOS/.test(txt)) continue;
+        const cels = { data: [], descricao: [], modalidade: [], valor: [] };
+        for (const w of l) {
+          if (w.x0 >= x.VALOR - 40) cels.valor.push(w.text);
+          else if (w.x0 >= x.MODALIDADE - 3) cels.modalidade.push(w.text);
+          else if (w.x0 >= x.ESTABELECIMENTO - 3) cels.descricao.push(w.text);
+          else cels.data.push(w.text);
+        }
+        const valorTxt = cels.valor.join('');
+        const temValor = /^-?(R\$)?-?[\d.]+,\d{2}$/.test(valorTxt);
+        if (cels.data.length && temValor) {
+          atual = { ...cels, valorTxt };
+          registros.push(atual);
+        } else if (atual && !cels.data.length && !temValor) {
+          atual.descricao.push(...cels.descricao);
+          atual.modalidade.push(...cels.modalidade);
+        } else if (cels.data.length || temValor) falhas++;
+      }
+    }
+    if (!registros.length) throw new ErroImportacao('Não encontrei compras na tabela do demonstrativo.');
+    const transacoes = [];
+    let aproximadas = 0;
+    const datas = registros.map((r) => dataDoDemonstrativo(r.data.join(' '), fatura));
+    // a lista é cronológica: a data incerta fica entre a linha datada anterior e a seguinte
+    datas.forEach((d, i) => {
+      if (!d || !d.aprox) return;
+      const antes = datas.slice(0, i).reverse().find((x) => x && !x.aprox);
+      const depois = datas.slice(i + 1).find((x) => x && !x.aprox);
+      if (antes && depois && antes.data <= depois.data) d.aprox = { de: antes.data, ate: depois.data };
+    });
+    registros.forEach((r, i) => {
+      const d = datas[i];
+      if (!d) { falhas++; return; }
+      const negativo = r.valorTxt.includes('-');
+      const centavos = parseValor(r.valorTxt.replace(/[-R$]/g, ''));
+      const desc = r.descricao.join(' ').replace(/\s+/g, ' ').trim();
+      const k = normalizar(r.modalidade.join(' ')).match(/PARCELA (\d+) DE (\d+)/);
+      const descricao = k ? `${desc} ${String(k[1]).padStart(2, '0')}/${String(k[2]).padStart(2, '0')}` : desc;
+      const t = { data: dataDaParcela(d.data, descricao), valor: negativo ? centavos : -centavos, descricao, tipoTransacao: null, fitid: null };
+      if (d.aprox) {
+        aproximadas++;
+        const desloca = (iso) => dataDaParcela(iso, descricao);
+        t.dataAprox = { de: desloca(d.aprox.de), ate: desloca(d.aprox.ate) };
+      }
+      transacoes.push(t);
+    });
+    const avisos = [];
+    if (aproximadas) avisos.push(`${aproximadas} compra(s) com data incerta no arquivo ("Ant.", "09/10" ou "*"): usei a data mais provável. Confira as datas em Lançamentos.`);
+    if (falhas) avisos.push(`ATENÇÃO: ${falhas} linha(s) do PDF não puderam ser lidas. Confira o demonstrativo.`);
+    if (subtotal !== null) {
+      const lido = -transacoes.reduce((a, t) => a + t.valor, 0);
+      if (lido !== subtotal) avisos.push(`ATENÇÃO: a soma lida (R$ ${reais(lido)}) não confere com o subtotal de compras do arquivo (R$ ${reais(subtotal)}). Confira os lançamentos.`);
+    }
+    avisos.push('Os pagamentos da fatura não foram importados: eles já aparecem na conta corrente.');
+    return { transacoes, formato: 'pdf', fonte: 'pdf-demonstrativo', tipoConta: 'cartao', ignorados: falhas, avisos };
+  },
+};
+
+export const LEITORES = [LeitorItauContaCorrente, LeitorItauCartao, LeitorDemonstrativo, LeitorConsolidado];
 
 /** getDocument: função do pdf.js (injetada para funcionar no navegador e nos testes em Node). */
 export async function lerPdf(bytes, getDocument) {
@@ -435,7 +578,7 @@ export async function lerPdf(bytes, getDocument) {
       throw new ErroImportacao('PDF sem texto (provavelmente escaneado). Use o PDF baixado do app/site do banco.');
     }
     const leitor = LEITORES.find((l) => l.reconhece(paginas));
-    if (!leitor) throw new ErroImportacao('Layout de PDF não reconhecido. Por enquanto: extrato de conta corrente Itaú, fatura do cartão Itaú e "Lançamentos consolidados".');
+    if (!leitor) throw new ErroImportacao('Layout de PDF não reconhecido. Por enquanto: extrato de conta corrente Itaú, fatura do cartão Itaú, "Lançamentos consolidados" e "Demonstrativo consolidado de lançamentos".');
     return leitor.ler(paginas);
   } finally {
     await tarefa.destroy();
