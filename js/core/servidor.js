@@ -62,7 +62,7 @@ function nomeUnico(db, tabela, campo, valor, excetoId = null) {
 }
 
 // ---- rotas -------------------------------------------------------------------------
-export function criarServidor(cofre, { getDocument } = {}) {
+export function criarServidor(cofre, { getDocument, ocr = null } = {}) {
   const rotas = [];
   const rota = (metodo, padrao, fn, { publica = false, altera = metodo !== 'GET' } = {}) => {
     const re = new RegExp(`^${padrao.replace(/:(\w+)/g, '(?<$1>\\d+)')}$`);
@@ -232,7 +232,7 @@ export function criarServidor(cofre, { getDocument } = {}) {
     if (form.bytes.length > 10 * 1024 * 1024) throw erro(413, 'Arquivo muito grande (máx. 10 MB).');
     const mapa = form.mapeamento ? JSON.parse(form.mapeamento) : null;
     const gd = getDocument ? await getDocument() : null;
-    return importar(db, form.bytes, form.nome, Number(form.conta_id), mapa, gd);
+    return importar(db, form.bytes, form.nome, Number(form.conta_id), mapa, gd, { ocr });
   });
   // Desfazer uma importação: apaga os lançamentos que ela criou (os já existentes não foram tocados por ela).
   rota('DELETE', '/api/importacoes/:id', ({ db, p }) => {

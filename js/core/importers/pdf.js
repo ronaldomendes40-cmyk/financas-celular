@@ -4,6 +4,7 @@
 // nome, CPF, agência, conta e rodapé são descartados.
 import { ErroImportacao, normalizar, parseData, parseValor } from '../util.js';
 import { lerCsvItauConsolidado } from './csv.js';
+import { lerPdfGenerico } from './pdfgenerico.js';
 
 const DATA = /^\d{2}\/\d{2}\/\d{4}$/;
 const DINHEIRO = /^-?[\d.]+,\d{2}$/;
@@ -558,7 +559,11 @@ export const LeitorDemonstrativo = {
 export const LEITORES = [LeitorItauContaCorrente, LeitorItauCartao, LeitorDemonstrativo, LeitorConsolidado];
 
 /** getDocument: função do pdf.js (injetada para funcionar no navegador e nos testes em Node). */
-export async function lerPdf(bytes, getDocument) {
+/**
+ * PDF: 1º os leitores próprios (Itaú etc., reserva que já confere com os arquivos reais); senão o leitor genérico
+ * (data + descrição + valor). PDF sem texto (escaneado): OCR, se o aparelho tiver (opts.ocr); senão explica.
+ */
+export async function lerPdf(bytes, getDocument, opts = {}) {
   let doc;
   const tarefa = getDocument({ data: bytes, isEvalSupported: false, verbosity: 0 });
   try {
@@ -578,11 +583,13 @@ export async function lerPdf(bytes, getDocument) {
       });
     }
     if (!paginas.slice(0, 2).some((p) => p.texto.trim())) {
-      throw new ErroImportacao('PDF sem texto (provavelmente escaneado). Use o PDF baixado do app/site do banco.');
+      if (!opts.ocr) throw new ErroImportacao('PDF sem texto (escaneado ou foto). A leitura por OCR só funciona no celular, no app; aqui não há OCR. Se puder, use o PDF baixado do app/site do banco.');
+      const lidas = await opts.ocr.pdf({ doc, n: doc.numPages });
+      return lerPdfGenerico(lidas, { ...opts, origem: 'ocr' });
     }
-    const leitor = LEITORES.find((l) => l.reconhece(paginas));
-    if (!leitor) throw new ErroImportacao('Layout de PDF não reconhecido. Por enquanto: extrato de conta corrente Itaú, fatura do cartão Itaú, "Lançamentos consolidados" e "Demonstrativo consolidado de lançamentos".');
-    return leitor.ler(paginas);
+    const leitor = opts.mapeamento ? null : LEITORES.find((l) => l.reconhece(paginas));
+    if (leitor) { const r = leitor.ler(paginas); r.leitura = { como: 'leitor', leitor: leitor.nome }; return r; }
+    return lerPdfGenerico(paginas, opts);
   } finally {
     await tarefa.destroy();
   }

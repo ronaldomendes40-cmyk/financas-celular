@@ -65,6 +65,10 @@ export function gerarParcelas(db, l, importacaoId = l.importacao_id ?? null) {
       importacao_id: importacaoId, classificado_por: classificado ? 'regra' : null, criado_em: agoraIso(),
       // mesma compra: mesma data da compra; a fatura anda um mês por parcela
       data_compra: l.data_compra || null, fatura: l.fatura ? somaMeses(l.fatura, j - p.k) : null,
+      // importação universal: mesmo cartão/cidade/titular; parcela própria
+      ...(l.parcela_n ? { parcela_k: j, parcela_n: p.n } : {}),
+      ...(l.cartao_final ? { cartao_final: l.cartao_final } : {}), ...(l.cartao_tipo ? { cartao_tipo: l.cartao_tipo } : {}),
+      ...(l.cidade ? { cidade: l.cidade } : {}), ...(l.titular ? { titular: l.titular } : {}),
     });
     n++;
   }

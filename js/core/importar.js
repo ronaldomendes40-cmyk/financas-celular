@@ -2,9 +2,13 @@
 // O arquivo só existe na memória durante a leitura; nada dele é guardado.
 import { estaPendente, inserir, obter } from './dados.js';
 import { chaveDedup, destinoLancamento } from './destino.js';
-import { lerCsv } from './importers/csv.js';
+import { ehCsvItauConsolidado, lerCsv, linhasCsv } from './importers/csv.js';
 import { lerOfx } from './importers/ofx.js';
 import { lerPdf } from './importers/pdf.js';
+import { lerPdfGenerico } from './importers/pdfgenerico.js';
+import { lerPlanilha, textoParaLinhas } from './importers/planilha.js';
+import { ehXls, xlsParaLinhas } from './importers/xls.js';
+import { ehXlsAntigo, ehZip, xlsxParaCsv } from './importers/xlsx.js';
 import { mascarar } from './masking.js';
 import { completarFatura } from './faturas.js';
 import { gerarParcelas, parcelaJaCriada } from './parcelas.js';
@@ -15,11 +19,77 @@ import { agoraIso, ErroImportacao, normalizar } from './util.js';
 export function detectarFormato(nome, bytes) {
   const cab = new TextDecoder('latin1').decode(bytes.slice(0, 4096));
   if (cab.trimStart().startsWith('%PDF')) return 'pdf';
+  if (bytes[0] === 0x89 && cab.slice(1, 4) === 'PNG') return 'imagem';
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'imagem';
+  if (cab.slice(0, 4) === 'RIFF' && cab.slice(8, 12) === 'WEBP') return 'imagem';
+  if (ehZip(bytes)) return 'xlsx';
+  if (ehXlsAntigo(bytes)) return 'xls';
   if (/OFXHEADER|<OFX>/i.test(cab)) return 'ofx';
   const ext = (nome || '').toLowerCase().split('.').pop();
   if (ext === 'ofx' || ext === 'qfx') return 'ofx';
   if (ext === 'pdf') return 'pdf';
+  if (ext === 'txt' || ext === 'tsv' || ext === 'prn') return 'txt';
   return 'csv';
+}
+
+/**
+ * Importação universal (21/12/2026, igual ao app novo): lê qualquer formato, em camadas.
+ * 1 OFX/QFX (FITID) -> 2 planilhas CSV/TSV/TXT/XLSX/XLS -> 3 PDF (leitores do Itaú primeiro, senão o genérico)
+ * -> 4 PDF escaneado ou foto: OCR no celular -> 5 mapeamento manual (ErroImportacao com a prévia; vira modelo).
+ */
+export async function lerArquivo(bytes, nomeArquivo, conta, mapeamento, getDocument, opts = {}) {
+  const formato = detectarFormato(nomeArquivo, bytes);
+  let resultado;
+  if (formato === 'ofx') resultado = lerOfx(bytes);
+  else if (formato === 'pdf') resultado = await lerPdf(bytes.slice(), getDocument, { ...opts, mapeamento, tipoConta: conta.tipo });
+  else if (formato === 'imagem') {
+    if (!opts.ocr) throw new ErroImportacao('Foto de extrato: a leitura por OCR só funciona no celular, no app.');
+    resultado = lerPdfGenerico(await opts.ocr.imagem(bytes), { ...opts, mapeamento, tipoConta: conta.tipo, origem: 'ocr' });
+  } else resultado = await lerPlanilhaDoArquivo(bytes, formato, conta, mapeamento, opts);
+  resultado.formato = formato === 'txt' ? 'csv' : formato === 'imagem' ? 'pdf' : formato;
+  if (formato === 'imagem') resultado.fonte = 'auto-ocr';
+  return resultado;
+}
+
+async function lerPlanilhaDoArquivo(bytes, formato, conta, mapeamento, opts) {
+  let linhas;
+  if (formato === 'xls') {
+    if (!ehXls(bytes)) throw new ErroImportacao('Este arquivo .xls não é uma planilha do Excel.');
+    linhas = xlsParaLinhas(bytes);
+  } else if (formato === 'xlsx') linhas = linhasCsv(await xlsxParaCsv(bytes), ';');
+  else linhas = textoParaLinhas(bytes).linhas;
+  if (linhas.length && ehCsvItauConsolidado(linhas[0].map((c) => String(c || '')))) {
+    const texto = formato === 'csv' || formato === 'txt' ? bytes : new TextEncoder().encode(linhas.map((l) => l.join(';')).join('\n'));
+    return lerCsv(texto, null, conta.tipo, conta.apelido); // CSV consolidado do Itaú: leitor próprio (traz previstos)
+  }
+  const doBanco = (opts.modelos || []).filter((m) => !m.conta_id || m.conta_id === conta.id);
+  return lerPlanilha(linhas, { mapeamento: mapeamento || conta.csv_mapeamento || null, modelos: doBanco, tipoConta: conta.tipo, formato, cidades: opts.cidades });
+}
+
+/** Guarda o mapeamento manual como "modelo" (vale para os próximos arquivos com as mesmas colunas). */
+export function salvarModelo(db, mapeamento, conta, leitura = null) {
+  if (leitura && leitura.assinatura) mapeamento = { ...mapeamento, assinatura: leitura.assinatura, nomes_cabecalho: leitura.nomes_cabecalho ?? mapeamento.nomes_cabecalho };
+  if (!mapeamento || !mapeamento.colunas || !mapeamento.assinatura) return null;
+  db.modelos_importacao ||= [];
+  const antigo = db.modelos_importacao.find((m) => m.assinatura === mapeamento.assinatura && (m.conta_id || null) === (conta.id || null));
+  const dados = {
+    nome: String(mapeamento.nome || conta.apelido || 'Modelo').slice(0, 60), assinatura: mapeamento.assinatura, conta_id: conta.id,
+    colunas: mapeamento.colunas, cabecalho: mapeamento.cabecalho ?? -1, nomes_cabecalho: mapeamento.nomes_cabecalho || null,
+    formato_numero: mapeamento.formato_numero || null, inverter_sinal: mapeamento.inverter_sinal ?? null, pdf: mapeamento.pdf || null, atualizado_em: agoraIso(),
+  };
+  if (antigo) { Object.assign(antigo, dados); return antigo; }
+  return inserir(db, 'modelos_importacao', { ...dados, criado_em: agoraIso() });
+}
+
+// Campos próprios da importação universal (só os que vieram). Final do cartão = só 4 dígitos.
+function camposExtras(t) {
+  const x = {};
+  if (t.cidade) x.cidade = String(t.cidade).slice(0, 60);
+  if (t.parcela_k && t.parcela_n) { x.parcela_k = t.parcela_k; x.parcela_n = t.parcela_n; }
+  if (t.cartao_final && /^\d{4}$/.test(t.cartao_final)) x.cartao_final = t.cartao_final;
+  if (t.cartao_tipo) x.cartao_tipo = t.cartao_tipo;
+  if (t.titular) x.titular = mascarar(String(t.titular)).slice(0, 60);
+  return x;
 }
 
 /**
@@ -59,16 +129,14 @@ export function conferirTipo(tipoArquivo, conta) {
   );
 }
 
-export async function importar(db, bytes, nomeArquivo, contaId, mapeamento, getDocument) {
+export async function importar(db, bytes, nomeArquivo, contaId, mapeamento, getDocument, opts = {}) {
   const conta = obter(db, 'contas', contaId);
   if (!conta) throw new ErroImportacao('Escolha a conta/cartão deste extrato.');
-  const formato = detectarFormato(nomeArquivo, bytes);
-  let resultado;
-  if (formato === 'ofx') resultado = lerOfx(bytes);
-  else if (formato === 'pdf') resultado = await lerPdf(bytes, getDocument);
-  else resultado = lerCsv(bytes, mapeamento || conta.csv_mapeamento || null, conta.tipo, conta.apelido);
+  const resultado = await lerArquivo(bytes, nomeArquivo, conta, mapeamento, getDocument, { ...opts, modelos: db.modelos_importacao });
+  const formato = resultado.formato;
   conferirTipo(resultado.tipoConta, conta);
-  if (formato === 'csv' && mapeamento) conta.csv_mapeamento = mapeamento;
+  if (mapeamento && mapeamento.colunas) { if (mapeamento.salvar !== false) salvarModelo(db, mapeamento, conta, resultado.leitura); }
+  else if (formato === 'csv' && mapeamento) conta.csv_mapeamento = mapeamento;
 
   const ks = await chaves(resultado, conta.id);
   const existentes = new Set(db.lancamentos.map((l) => l.chave_dedup).filter(Boolean));
@@ -95,6 +163,7 @@ export async function importar(db, bytes, nomeArquivo, contaId, mapeamento, getD
       categoria_id: null, pessoa_id: null, motivo: null, conta_id: conta.id, origem: formato,
       fitid: t.fitid || null, chave_dedup: chave, importacao_id: imp.id, classificado_por: null, criado_em: agoraIso(),
       data_compra: cartao ? t.dataCompra || null : null, fatura: cartao ? t.fatura || null : null,
+      ...camposExtras(t),
     });
     if (classificarNovo(db, l)) porRegra++;
     if (estaPendente(db, l)) pendentes++;
@@ -114,6 +183,7 @@ export async function importar(db, bytes, nomeArquivo, contaId, mapeamento, getD
     saldo, previstos, parcelas_criadas: parcelasCriadas,
     importacao_id: imp.id, formato, conta: conta.apelido, lidos: imp.lidos, existentes: imp.existentes,
     novos, classificados_por_regra: porRegra, pendentes, ignorados: resultado.ignorados, avisos,
+    descartes: resultado.descartes || [], leitura: resultado.leitura ? { como: resultado.leitura.como, formato_numero: resultado.leitura.formato_numero || null, ocr: resultado.fonte === 'auto-ocr' } : null,
   };
 }
 
