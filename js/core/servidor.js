@@ -10,6 +10,7 @@ import { propagarClassificacao, somaMesesData } from './parcelas.js';
 import { detalhe, intervaloMes, resumo } from './painel.js';
 import { ehSalario, previsao, previstosRealizados } from './previsao.js';
 import * as regras from './regras.js';
+import { indiceHistorico, sugerir, sugestaoOut } from './sugestoes.js';
 import { Cofre, CONFIG, ErroCofre } from './cofre.js';
 import { agoraIso, ErroImportacao, normalizar, semH } from './util.js';
 
@@ -157,7 +158,30 @@ export function criarServidor(cofre, { getDocument, ocr = null } = {}) {
       itens = itens.filter((l) => l.categoria_id === cid || (obter(db, 'categorias', l.categoria_id) || {}).parent_id === cid);
     }
     if (params.pessoa_id) itens = itens.filter((l) => l.pessoa_id === Number(params.pessoa_id));
-    return [...itens].sort((a, b) => b.data.localeCompare(a.data) || b.id - a.id).slice(0, 2000).map((l) => lancamentoOut(db, l));
+    // pendente que se repete: sugestão pelo histórico (só aparece; vale quando você confirma)
+    let indice = null;
+    return [...itens].sort((a, b) => b.data.localeCompare(a.data) || b.id - a.id).slice(0, 2000).map((l) => {
+      const out = lancamentoOut(db, l);
+      if (out.pendente) out.sugestao = sugestaoOut(db, sugerir(db, l, indice ||= indiceHistorico(db)));
+      return out;
+    });
+  });
+  // Confirma as sugestões do histórico dos lançamentos escolhidos (você conferiu na lista). Vira classificação sua
+  // (e regra para as próximas importações), como se tivesse salvo um por um.
+  rota('POST', '/api/lancamentos/confirmar-sugestoes', ({ db, json }) => {
+    const ids = Array.isArray(json.ids) ? json.ids.map(Number) : [];
+    const indice = indiceHistorico(db);
+    let confirmados = 0, parcelas = 0;
+    for (const id of ids) {
+      const l = obter(db, 'lancamentos', id);
+      const sug = l && sugerir(db, l, indice);
+      if (!sug) continue;
+      Object.assign(l, { categoria_id: sug.categoria_id, pessoa_id: sug.pessoa_id, motivo: sug.motivo, classificado_por: 'manual' });
+      regras.salvarRegraDe(db, l);
+      parcelas += propagarClassificacao(db, l);
+      confirmados++;
+    }
+    return { confirmados, parcelas };
   });
   rota('GET', '/api/lancamentos/pendentes/total', ({ db }) => ({ total: db.lancamentos.filter((l) => estaPendente(db, l)).length }));
   rota('POST', '/api/lancamentos', ({ db, json }) => {

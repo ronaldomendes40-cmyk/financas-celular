@@ -1,7 +1,7 @@
 // Lista de lançamentos do mês, com filtro de pendentes e busca.
 import { api } from '../api.js';
 import { atualizarBadge } from '../app.js';
-import { carregando, dataExtenso, erroBox, h, mesAtual, moeda, seletorMes, textoCompraFatura } from '../ui.js';
+import { abrirSheet, carregando, dataBr, dataExtenso, erroBox, fecharSheet, h, mesAtual, moeda, seletorMes, textoCompraFatura, toast } from '../ui.js';
 import { abrirEditor } from './editor.js';
 
 const estado = { mes: mesAtual(), pendentes: false, busca: '', todosMeses: false };
@@ -52,6 +52,14 @@ function renderLista(itens, recarregar) {
     return h('p', { class: 'vazio' }, estado.pendentes ? 'Nenhum lançamento pendente. 🎉' : 'Nenhum lançamento.');
   }
   const frag = h('div', {});
+  const comSugestao = itens.filter((l) => l.pendente && l.sugestao);
+  if (comSugestao.length) {
+    frag.append(h('div', { class: 'card sugestao-box' },
+      h('strong', {}, `✨ ${comSugestao.length} pendente(s) já têm sugestão pelo que você classificou antes`),
+      h('p', { class: 'pequeno sec' }, 'Mesma descrição (o valor pode variar). Confira a lista e confirme de uma vez, ou toque em cada um.'),
+      h('button', { class: 'btn primario bloco', type: 'button', onclick: () => revisarSugestoes(comSugestao, recarregar) },
+        'Revisar e confirmar')));
+  }
   let diaAtual = null;
   let ul;
   for (const l of itens) {
@@ -60,7 +68,10 @@ function renderLista(itens, recarregar) {
       ul = h('ul', { class: 'lista' });
       frag.append(h('h2', { class: 'dia-titulo' }, dataExtenso(l.data)), h('div', { class: 'card' }, ul));
     }
-    const chips = l.pendente
+    const sug = l.pendente && l.sugestao;
+    const chips = sug
+      ? [h('span', { class: 'chip sugerido' }, 'Sugerido'), h('span', { class: 'sec' }, [sug.categoria, sug.pessoa].filter(Boolean).join(' · '))]
+      : l.pendente
       ? [h('span', { class: 'chip pendente' }, 'Pendente'), l.categoria ? h('span', { class: 'chip' }, l.categoria) : null]
       : [l.categoria && h('span', { class: 'chip' }, l.categoria), l.pessoa && h('span', { class: 'chip' }, l.pessoa)];
     ul.append(h('li', {}, h('button', { class: 'item', type: 'button', onclick: () => abrirEditor(l, recarregar) },
@@ -74,4 +85,35 @@ function renderLista(itens, recarregar) {
   }
   frag.append(h('p', { class: 'sec pequeno centro' }, `${itens.length} lançamento(s)`));
   return frag;
+}
+
+/** Lista com todos os sugeridos marcados: você desmarca o que não quer e confirma. */
+function revisarSugestoes(itens, recarregar) {
+  const marcados = new Set(itens.map((l) => l.id));
+  const btn = h('button', { class: 'btn primario bloco', type: 'button' });
+  const atualizar = () => { btn.textContent = `Confirmar ${marcados.size} lançamento(s)`; btn.disabled = !marcados.size; };
+  atualizar();
+  btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    try {
+      const r = await api('/api/lancamentos/confirmar-sugestoes', { method: 'POST', json: { ids: [...marcados] } });
+      fecharSheet();
+      toast(`${r.confirmados} lançamento(s) classificado(s).${r.parcelas ? ` ${r.parcelas} parcela(s) da mesma compra acompanharam.` : ''}`);
+      recarregar();
+    } catch (e) { toast(e.message); atualizar(); }
+  });
+  const lista = h('div', {}, itens.map((l) => h('label', { class: 'previa-item' },
+    h('input', {
+      type: 'checkbox', checked: true, 'aria-label': `Confirmar ${l.descricao} de ${dataBr(l.data)}`,
+      onchange: (e) => { if (e.target.checked) marcados.add(l.id); else marcados.delete(l.id); atualizar(); },
+    }),
+    h('div', { class: 'cresce' },
+      h('div', { class: 'linha entre' }, h('span', {}, `${dataBr(l.data)} · ${l.descricao}`),
+        h('span', { class: 'num' }, `${l.tipo === 'entrada' ? '+' : '−'} ${moeda(l.valor_centavos)}`)),
+      h('div', { class: 'pequeno' }, h('strong', {}, [l.sugestao.categoria, l.sugestao.pessoa, l.sugestao.motivo].filter(Boolean).join(' · '))),
+      h('div', { class: 'pequeno sec' }, `como em ${dataBr(l.sugestao.de_data)} (${moeda(l.sugestao.de_valor)})`)))));
+  abrirSheet('Confirmar sugestões', h('div', {},
+    h('p', { class: 'sec' }, 'Desmarque o que estiver errado (fica pendente para você classificar à mão).'),
+    lista, h('div', { class: 'card' }, btn,
+      h('p', { class: 'sec pequeno centro' }, 'Cada um confirmado vira regra: o mesmo gasto nas próximas importações já entra classificado.'))));
 }

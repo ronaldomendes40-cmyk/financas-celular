@@ -33,9 +33,11 @@ export async function abrirEditor(l, aoMudar) {
   const manual = l.origem === 'manual';
   let tipo = l.tipo;
 
-  const catSel = selectCategoria(categorias, tipo, l.categoria_id);
-  const pessoaSel = seletorPessoa(pessoas, l.pessoa_id);
-  const motivo = h('input', { type: 'text', value: l.motivo || '', maxlength: 300, placeholder: 'Ex.: presente de aniversário' });
+  // pendente que se repete: já vem preenchido com o que você usou antes (confira e salve)
+  const sug = l.pendente && l.sugestao ? l.sugestao : null;
+  const catSel = selectCategoria(categorias, tipo, sug ? sug.categoria_id : l.categoria_id);
+  const pessoaSel = seletorPessoa(pessoas, sug ? sug.pessoa_id : l.pessoa_id);
+  const motivo = h('input', { type: 'text', value: (sug ? sug.motivo : l.motivo) || '', maxlength: 300, placeholder: 'Ex.: presente de aniversário' });
   const msg = h('p', { class: 'erro', role: 'alert' });
 
   const camposManual = {};
@@ -84,11 +86,12 @@ export async function abrirEditor(l, aoMudar) {
     h('div', { class: 'sec pequeno' }, [dataBr(l.data), l.tipo_transacao, l.conta, origemTexto(l.origem)].filter(Boolean).join(' · ')),
     textoCompraFatura(l) ? h('div', { class: 'sec pequeno' }, textoCompraFatura(l)) : null),
   ...blocoManual,
+  sug ? caixaSugestao(sug) : null,
   h('label', { class: 'campo' }, 'Categoria', catSel),
   h('label', { class: 'campo' }, 'Pessoa', pessoaSel),
   h('label', { class: 'campo' }, 'Motivo (opcional)', motivo),
   msg,
-  h('button', { class: 'btn primario bloco', type: 'submit' }, 'Salvar'),
+  h('button', { class: 'btn primario bloco', type: 'submit' }, sug ? 'Confirmar e salvar' : 'Salvar'),
   h('p', { class: 'sec pequeno' }, 'Ao salvar, esta classificação vira regra para o mesmo destino: próximas importações já vêm classificadas.'),
   h('button', {
     class: 'btn link perigo', type: 'button',
@@ -104,6 +107,16 @@ export async function abrirEditor(l, aoMudar) {
   }, 'Excluir lançamento'));
 
   abrirSheet(manual ? 'Editar lançamento' : 'Classificar lançamento', form);
+}
+
+/** Explica de onde veio o preenchimento automático. */
+export function caixaSugestao(sug) {
+  const valor = sug.de_valor != null ? ` (${moeda(sug.de_valor)})` : '';
+  return h('div', { class: 'sugestao-box' },
+    h('strong', {}, '✨ Preenchido pelo histórico — confira'),
+    h('div', { class: 'pequeno' }, `Igual a “${sug.de_descricao}” de ${dataBr(sug.de_data)}${valor}`,
+      sug.vezes > 1 ? `, classificado assim ${sug.vezes} vezes` : '', ` · ${sug.como}.`),
+    h('div', { class: 'pequeno sec' }, 'Nada foi gravado ainda: mude o que quiser e toque em “Confirmar e salvar”.'));
 }
 
 function oferecerAplicar(l, n, aoMudar) {

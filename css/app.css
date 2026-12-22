@@ -330,3 +330,8 @@ button.kpi { text-align: left; cursor: pointer; }
 .descartes summary { cursor: pointer; color: var(--sec, #555); }
 .descartes .exemplo { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
 .previa-texto { max-height: 20rem; overflow: auto; font-family: ui-monospace, monospace; }
+
+/* Sugestão pelo histórico (pendentes que se repetem) */
+.sugestao-box { border: 1px solid var(--acento); border-radius: 12px; padding: 10px 12px; margin: 8px 0; background: var(--pendente-bg); }
+.sugestao-box strong { display: block; margin-bottom: 2px; }
+.chip.sugerido { background: var(--acento); color: var(--acento-texto); font-weight: 600; }
