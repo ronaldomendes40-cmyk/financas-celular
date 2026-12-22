@@ -70,7 +70,7 @@ function nomeUnico(db, tabela, campo, valor, excetoId = null) {
 }
 
 // ---- rotas -------------------------------------------------------------------------
-export function criarServidor(cofre, { getDocument } = {}) {
+export function criarServidor(cofre, { getDocument, ocr = null } = {}) {
   const rotas = [];
   const rota = (metodo, padrao, fn, { publica = false, altera = metodo !== 'GET' } = {}) => {
     const re = new RegExp(`^${padrao.replace(/:(\w+)/g, '(?<$1>\\d+)')}$`);
@@ -300,9 +300,9 @@ export function criarServidor(cofre, { getDocument } = {}) {
     let conta = obter(db, 'contas', pv.conta_id);
     if (!conta) conta = db.contas.find((c) => c.ativo) || null;
     if (!conta) throw new ErroImportacao('Cadastre primeiro uma conta ou cartão.');
-    let resultado = await lerArquivo(pv.bytes, pv.nome, conta, pv.mapeamento, getDocument ? await getDocument() : null);
+    let resultado = await lerArquivo(pv.bytes, pv.nome, conta, pv.mapeamento, getDocument ? await getDocument() : null, { modelos: db.modelos_importacao, ocr });
     const certa = contaPara(db, resultado, conta.id, pv.nome);
-    if (certa.id !== conta.id) { conta = certa; resultado = await lerArquivo(pv.bytes, pv.nome, conta, pv.mapeamento, getDocument ? await getDocument() : null); }
+    if (certa.id !== conta.id) { conta = certa; resultado = await lerArquivo(pv.bytes, pv.nome, conta, pv.mapeamento, getDocument ? await getDocument() : null, { modelos: db.modelos_importacao, ocr }); }
     pv.conta_id = conta.id;
     pv.resultado = resultado;
     pv.itens = await analisar(db, resultado, conta);
@@ -312,6 +312,8 @@ export function criarServidor(cofre, { getDocument } = {}) {
       conta_id: conta.id, conta: conta.apelido, conta_trocada: pv.conta_pedida && pv.conta_pedida !== conta.id ? true : undefined,
       ja_importado_em: repetido ? repetido.importado_em : null,
       conferencia: conferencia(resultado, pv.itens),
+      // prévia das linhas (planilha/PDF genérico) para "Corrigir colunas": só na tela, nunca gravada
+      previa_linhas: resultado.leitura && resultado.leitura.previa ? resultado.leitura.previa : null,
       itens: pv.itens.map(({ chave, ...x }) => x),
     };
   };

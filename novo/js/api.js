@@ -22,8 +22,14 @@ async function getDocument() {
   return pdfjs.getDocument;
 }
 
+// OCR (PDF escaneado ou foto): também só é carregado quando precisa (vendor/ocr, ~5 MB na 1ª vez).
+const ocr = {
+  pdf: async (x) => (await import('./ocr.js')).ocrDoPdf(x, (p) => window.dispatchEvent(new CustomEvent('ocr-progresso', { detail: p }))),
+  imagem: async (b) => (await import('./ocr.js')).ocrDaImagem(b, (p) => window.dispatchEvent(new CustomEvent('ocr-progresso', { detail: p }))),
+};
+
 export const cofre = new Cofre(armazenamentoIndexedDB);
-const tratar = criarServidor(cofre, { getDocument });
+const tratar = criarServidor(cofre, { getDocument, ocr });
 
 let aoExpirar = () => {};
 export function quandoSessaoExpirar(fn) { aoExpirar = fn; }

@@ -51,9 +51,9 @@ export const PADROES_TRANSFERENCIA = [
   /\bFATURA\b/, /\bPAGAMENTO RECEBIDO\b/, /\bPAGTO FATURA\b/, /\bITAU (VISA|MASTER|MC)\b/, /\bRESGATE\b/, /\bAPLICACAO\b/,
 ];
 
-export const VERSAO_BANCO = 9;
+export const VERSAO_BANCO = 10; // v10: modelos_importacao (mapeamento manual salvo, importação universal)
 // saldos: {conta_id, data, valor_centavos COM sinal, origem}; previstos: lançamentos futuros conhecidos.
-const TABELAS = ['pessoas', 'categorias', 'contas', 'lancamentos', 'regras', 'lotes', 'importacoes', 'saldos', 'previstos', 'historico', 'documentos'];
+const TABELAS = ['pessoas', 'categorias', 'contas', 'lancamentos', 'regras', 'lotes', 'importacoes', 'saldos', 'previstos', 'historico', 'documentos', 'modelos_importacao'];
 
 export function novoBanco() {
   const db = { versao: VERSAO_BANCO, seq: {} };
@@ -123,6 +123,9 @@ export function lancamentoOut(db, l) {
     status: statusIdentificacao(db, l),
     conta_id: l.conta_id, conta: conta ? conta.apelido : null, origem: l.origem,
     classificado_por: l.classificado_por, pendente: estaPendente(db, l),
+    // importação universal: campos próprios (null quando o arquivo não trazia)
+    cidade: l.cidade || null, parcela_k: l.parcela_k || null, parcela_n: l.parcela_n || null,
+    cartao_final: l.cartao_final || null, cartao_tipo: l.cartao_tipo || null, titular: l.titular || null,
   };
 }
 
