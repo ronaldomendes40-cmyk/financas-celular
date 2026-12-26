@@ -5,7 +5,7 @@ import { abrirSheet, carregando, dataBr, erroBox, h, juntar, mesCurto, mesNome, 
 import { abrirEditor } from './editor.js';
 
 // lembrados enquanto o app está aberto (só a forma da tabela, nenhum dado financeiro)
-const estado = { base: 'fatura', abertos: new Set(['entradas', 'saidas']), rolagem: null };
+const estado = { base: 'compra', abertos: new Set(['entradas', 'saidas']), rolagem: null };
 const FIXAS = new Set(['inicio', 'resultado', 'fim']);
 const semRS = (v) => moeda(v).replace(/R\$\s*/, '');
 const cor = (v) => (v < 0 ? 'neg' : v > 0 ? 'pos' : '');
@@ -50,7 +50,7 @@ function escolhaDaBase(carregar) {
   const opcao = (base, rotulo) => h('button', { type: 'button', 'aria-pressed': String(estado.base === base),
     onclick: () => { if (estado.base !== base) { estado.base = base; carregar(); } } }, rotulo);
   return h('div', { class: 'lt-base' }, h('span', { class: 'sec', id: 'lt-base' }, 'Compras do cartão contam:'),
-    h('div', { class: 'segmentado', role: 'group', 'aria-labelledby': 'lt-base' }, opcao('fatura', 'No mês da fatura'), opcao('compra', 'Na data da compra')));
+    h('div', { class: 'segmentado', role: 'group', 'aria-labelledby': 'lt-base' }, opcao('compra', 'Na data da compra'), opcao('fatura', 'No mês da fatura')));
 }
 
 /** Com mais de um ano, atalhos para ir direto a janeiro de cada um. */
@@ -106,7 +106,9 @@ function comoLer(d) {
     h('ul', {},
       h('li', {}, 'Toque no nome para abrir as pessoas, categorias e subcategorias. Toque no valor para ver os lançamentos.'),
       h('li', {}, 'Só aparece o que já aconteceu. Parcelas futuras e previsões ficam para a próxima etapa.'),
-      h('li', {}, h('b', {}, 'Cartão × fatura paga: '), 'as compras já estão nas Saídas. Esta linha mostra quanto elas diferem do que saiu da conta para pagar a fatura. Fica em zero quando o detalhe da fatura está completo.'),
+      h('li', {}, h('b', {}, 'Cartão × fatura paga: '), 'as compras já estão nas Saídas. Esta linha mostra quanto elas diferem do que saiu da conta para pagar a fatura. ',
+        d.base === 'compra' ? 'É normal ter valor: você compra num mês e paga no outro. Positivo: comprou mais do que pagou no mês. Negativo: pagou mais do que comprou.'
+          : 'Fica em zero quando o detalhe da fatura está completo.'),
       h('li', {}, h('b', {}, 'Diferenças a conferir: '), 'quando os lançamentos não chegam no saldo que o banco informou, o que falta aparece aqui.'),
       h('li', {}, 'O dinheiro da Volkswagen mexe no saldo, mas não conta como renda nem como gasto da família.')),
     h('p', { class: 'sec pequeno' }, d.base === 'fatura' ? 'O Início conta o cartão pela data da compra; por isso o gasto do mês pode ser diferente do daqui.'
@@ -154,7 +156,8 @@ async function abrirValor(d, linha, i, nomes, recarregar) {
   if (linha.chave === 'fora/cartao') {
     partes.push(h('ul', { class: 'lista' }, linhaValor('Compras do cartão neste mês', col.compras, { sub: 'já contadas nas Saídas (menos estornos)' }),
       linhaValor('Fatura paga pela conta', -col.pago), linhaValor('Diferença', col.cartao, { forte: true })),
-    h('p', { class: 'sec pequeno' }, d.base === 'compra' ? 'Neste modo a diferença é normal: a compra é de um mês e o pagamento, de outro.'
+    h('p', { class: 'sec pequeno' }, d.base === 'compra' ? (col.cartao > 0 ? 'Vocês compraram mais no cartão do que pagaram de fatura neste mês: a diferença ainda vai sair da conta.'
+      : 'A fatura paga neste mês foi maior que as compras do mês: ela cobra compras de antes.')
       : col.cartao < 0 ? 'A fatura paga foi maior que as compras que o app conhece: falta importar a fatura ou parte dela.'
         : 'As compras são maiores que o pagamento encontrado: a fatura ainda não foi paga, foi paga em outro mês ou só em parte.'));
   } else {

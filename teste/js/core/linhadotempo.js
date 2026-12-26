@@ -4,7 +4,8 @@
 // "Fora do resultado" é o que mexe no saldo sem ser renda ou gasto da família: Volkswagen, transferências próprias,
 // a diferença entre as compras do cartão e a fatura paga e o que o app não consegue explicar (sempre à mostra).
 //
-// Compra no cartão: base 'fatura' (mês da fatura que cobra; padrão) ou 'compra' (data da compra, como no Início).
+// Compra no cartão: base 'compra' (data da compra, como no Início; padrão escolhido pelo usuário em
+// 26/12/2026) ou 'fatura' (mês da fatura que cobra).
 // O pagamento da fatura nunca é somado às saídas: só entra na comparação com as compras.
 //
 // Toda linha da tabela e todo detalhe saem da MESMA lista de itens (`classificar`): não há como divergirem.
@@ -13,7 +14,7 @@ import { faturaDe } from './faturas.js';
 import { PADRAO_FATURA, somaMeses } from './previsao.js';
 import { normalizar } from './util.js';
 
-export const BASES = ['fatura', 'compra'];
+export const BASES = ['compra', 'fatura'];
 const fimDoMes = (mes) => `${mes}-${String(new Date(Date.UTC(+mes.slice(0, 4), +mes.slice(5, 7), 0)).getUTCDate()).padStart(2, '0')}`;
 const sinal = (l) => (l.tipo === 'entrada' ? l.valor_centavos : -l.valor_centavos);
 const total = (itens, f = sinal) => itens.reduce((a, l) => a + f(l), 0);
@@ -164,7 +165,7 @@ function nomes(db) {
   };
 }
 
-export function linhaDoTempo(db, hoje, base = 'fatura') {
+export function linhaDoTempo(db, hoje, base = 'compra') {
   const { itens, meses, colunas, sal, antigas } = calcular(db, hoje, base);
   const nomeDe = nomes(db);
   const col = (k) => colunas.map((c) => c[k]);

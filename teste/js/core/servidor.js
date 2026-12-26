@@ -322,10 +322,10 @@ export function criarServidor(cofre, { getDocument, ocr = null } = {}) {
   const umPrevisto = (db, x) => previstoOut(db, x, hojeLocal(), previstosRealizados(db));
   rota('GET', '/api/previsao', ({ db }) => previsao(db, hojeLocal()));
   // ---- linha do tempo (só leitura; ver linhadotempo.js) ----
-  rota('GET', '/api/linhadotempo', ({ db, params }) => linhaDoTempo(db, hojeLocal(), umDe(params.base || 'fatura', BASES, 'Base')));
+  rota('GET', '/api/linhadotempo', ({ db, params }) => linhaDoTempo(db, hojeLocal(), umDe(params.base || 'compra', BASES, 'Base')));
   rota('GET', '/api/linhadotempo/detalhe', ({ db, params }) => {
     intervaloMes(params.mes);
-    const r = composicao(db, hojeLocal(), umDe(params.base || 'fatura', BASES, 'Base'), params.mes, texto(params.chave, 'Linha', { max: 80 }));
+    const r = composicao(db, hojeLocal(), umDe(params.base || 'compra', BASES, 'Base'), params.mes, texto(params.chave, 'Linha', { max: 80 }));
     const indice = r.lancamentos.some((l) => estaPendente(db, l)) ? indiceHistorico(db) : null;
     return {
       ...r, lancamentos: r.lancamentos.map((l) => ({
