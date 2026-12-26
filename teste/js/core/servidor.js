@@ -6,6 +6,7 @@ import { comparar, retrato } from './conferencia.js';
 import { exportarCsv } from './exportar.js';
 import { faturas } from './faturas.js';
 import { importar } from './importar.js';
+import { BASES, composicao, linhaDoTempo } from './linhadotempo.js';
 import { mascarar } from './masking.js';
 import { propagarClassificacao, somaMesesData } from './parcelas.js';
 import { detalhe, intervaloMes, resumo } from './painel.js';
@@ -320,6 +321,18 @@ export function criarServidor(cofre, { getDocument, ocr = null } = {}) {
   };
   const umPrevisto = (db, x) => previstoOut(db, x, hojeLocal(), previstosRealizados(db));
   rota('GET', '/api/previsao', ({ db }) => previsao(db, hojeLocal()));
+  // ---- linha do tempo (só leitura; ver linhadotempo.js) ----
+  rota('GET', '/api/linhadotempo', ({ db, params }) => linhaDoTempo(db, hojeLocal(), umDe(params.base || 'fatura', BASES, 'Base')));
+  rota('GET', '/api/linhadotempo/detalhe', ({ db, params }) => {
+    intervaloMes(params.mes);
+    const r = composicao(db, hojeLocal(), umDe(params.base || 'fatura', BASES, 'Base'), params.mes, texto(params.chave, 'Linha', { max: 80 }));
+    const indice = r.lancamentos.some((l) => estaPendente(db, l)) ? indiceHistorico(db) : null;
+    return {
+      ...r, lancamentos: r.lancamentos.map((l) => ({
+        ...lancamentoOut(db, l), sugestao: indice && estaPendente(db, l) ? sugestaoOut(db, sugerir(db, l, indice)) : null,
+      })),
+    };
+  });
   // ---- faturas dos cartões mês a mês (data da compra x mês da fatura) ----
   rota('GET', '/api/faturas', ({ db, params }) => {
     const inicio = params.inicio || hojeLocal().slice(0, 7);

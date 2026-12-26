@@ -73,6 +73,7 @@ main { padding: 0 16px 16px; max-width: 720px; margin: 0 auto; outline: none; }
   flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; position: relative;
   font-size: .72rem; color: var(--text-secondary); text-decoration: none; padding: 4px 0; min-height: 48px;
 }
+.abas a { text-align: center; line-height: 1.15; }
 .abas a span { font-size: 1.3rem; line-height: 1.2; }
 .abas a.ativo { color: var(--acento); font-weight: 600; }
 .abas a.novo span {
@@ -356,3 +357,54 @@ button.kpi { text-align: left; cursor: pointer; }
 .conf-tabela .neg { color: var(--perigo); }
 .conf-resultado { margin-top: 12px; }
 .conf-ok { color: var(--ok); font-weight: 600; }
+
+/* ---- Linha do Tempo: 1ª coluna e meses sempre à vista ---- */
+body.larga main { max-width: 1400px; }
+.lt-base { margin: 0 0 8px; }
+.lt-base .segmentado button { min-height: 44px; padding: 0 10px; font-size: .88rem; flex: 1; max-width: 260px; }
+.lt-anos { margin-bottom: 8px; }
+.lt-anos button { flex: 0 0 auto; }
+/* no celular cabem meses INTEIROS (3, ou 2 em tela estreita): valor cortado na borda parece outro valor */
+.lt-quadro { --nome: 114px; --meses: 3; --col: calc((100vw - 34px - var(--nome)) / var(--meses));
+  scroll-snap-type: x mandatory; scroll-padding-left: var(--nome); overflow: auto; max-height: calc(100dvh - 250px); min-height: 280px; background: var(--surface-1);
+  border: 1px solid var(--borda); border-radius: var(--raio); overscroll-behavior: contain; }
+.lt { border-collapse: separate; border-spacing: 0; font-size: .85rem; min-width: 100%; }
+.lt th, .lt td { border-bottom: 1px solid var(--borda); padding: 0; text-align: right; }
+.lt td, .lt thead th { min-width: var(--col); scroll-snap-align: start; }
+.lt td { padding: 0 6px; white-space: nowrap; }
+.lt td:has(.lt-valor) { padding: 0; }
+.lt thead th { position: sticky; top: 0; z-index: 2; background: var(--surface-2); padding: 8px 6px; white-space: nowrap; vertical-align: top; }
+.lt tr > th:first-child { position: sticky; left: 0; z-index: 1; background: var(--surface-1); text-align: left; width: var(--nome); min-width: var(--nome); max-width: var(--nome); scroll-snap-align: none;
+  border-right: 1px solid var(--borda); box-shadow: -2px 0 0 var(--surface-1); }
+.lt thead tr > th:first-child, .lt .lt-forte > th:first-child { box-shadow: -2px 0 0 var(--surface-2); }
+.lt thead tr > th:first-child { z-index: 3; background: var(--surface-2); }
+.lt-sub { display: block; font-weight: 400; font-size: .72rem; color: var(--text-secondary); }
+.lt-nome { display: flex; align-items: center; gap: 4px; width: 100%; min-height: 44px; padding: 4px 4px; background: none; border: 0; text-align: left;
+  font-weight: inherit; overflow-wrap: anywhere; line-height: 1.2; }
+button.lt-nome, .lt-valor { cursor: pointer; }
+.lt-seta { flex: 0 0 10px; color: var(--text-secondary); }
+.lt-valor { width: 100%; min-height: 44px; padding: 0 6px; background: none; border: 0; text-align: right; font-weight: inherit; }
+.lt tbody th { font-weight: 500; }
+.lt .lt-n1 { font-weight: 600; }
+.lt .lt-n1 th { font-weight: 600; }
+.lt .lt-n2 .lt-nome { padding-left: 8px; }
+.lt .lt-n3 .lt-nome { padding-left: 14px; }
+.lt .lt-n4 .lt-nome { padding: 4px 2px 4px 20px; }
+.lt .lt-n4 .lt-seta { display: none; }
+.lt .lt-n3, .lt .lt-n4 { font-size: .8rem; }
+.lt .lt-forte > * { background: var(--surface-2) !important; }
+.lt .lt-fim > * { border-top: 2px solid var(--text-secondary); border-bottom: 0; font-weight: 700; }
+.lt .neg, #sheet .neg { color: var(--perigo); }
+.lt .pos, #sheet .pos { color: var(--ok); }
+.lt-total { font-size: 1.3rem; margin: 4px 0 8px; }
+.lt-item { align-items: flex-start; }
+details.card summary { cursor: pointer; font-weight: 600; min-height: 28px; }
+.mais-item { text-decoration: none; }
+.mais-icone { width: 32px; text-align: center; font-size: 1.2rem; }
+@media (min-width: 900px) {
+  .lt .lt-n2 .lt-nome { padding-left: 18px; }
+  .lt .lt-n3 .lt-nome { padding-left: 32px; }
+  .lt .lt-n4 .lt-nome { padding-left: 60px; }
+}
+@media (max-width: 389px) { .lt-quadro { --meses: 2; } }
+@media (min-width: 560px) { .lt-quadro { --nome: 230px; --col: 118px; } }

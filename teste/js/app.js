@@ -10,11 +10,15 @@ import { viewImportar } from './views/importar.js';
 import { viewCadastros } from './views/cadastros.js';
 import { viewPrevisao } from './views/previsao.js';
 import { viewFaturas } from './views/faturas.js';
+import { viewLinhaDoTempo } from './views/linhadotempo.js';
+import { viewMais } from './views/mais.js';
 import { viewConferencia } from './views/conferencia.js';
 
 const ROTAS = {
   '/': ['Início', viewDashboard],
   '/lancamentos': ['Lançamentos', viewLancamentos],
+  '/linha-do-tempo': ['Linha do Tempo', viewLinhaDoTempo],
+  '/mais': ['Mais', viewMais],
   '/novo': ['Novo lançamento', viewNovo],
   '/importar': ['Importar extrato', viewImportar],
   '/cadastros': ['Cadastros', viewCadastros],
@@ -22,6 +26,9 @@ const ROTAS = {
   '/faturas': ['Faturas dos cartões', viewFaturas],
   '/conferencia': ['Conferência', viewConferencia],
 };
+
+// Telas que ficam dentro de "Mais": o botão do rodapé continua marcado nelas.
+const DENTRO_DE_MAIS = ['/importar', '/cadastros', '/previsao', '/faturas', '/conferencia'];
 
 const main = document.getElementById('conteudo');
 let inatividadeMin = 10;
@@ -42,10 +49,11 @@ async function render() {
   const [titulo, view] = ROTAS[caminho];
   document.getElementById('titulo').textContent = titulo;
   document.querySelectorAll('.abas a').forEach((a) => {
-    const ativo = a.dataset.rota === caminho;
+    const ativo = a.dataset.rota === (DENTRO_DE_MAIS.includes(caminho) ? '/mais' : caminho);
     a.classList.toggle('ativo', ativo);
     if (ativo) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   });
+  document.body.classList.toggle('larga', caminho === '/linha-do-tempo'); // tabela: usa a largura toda no computador
   main.replaceChildren();
   await view(main, params);
   main.focus({ preventScroll: true });

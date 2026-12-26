@@ -69,7 +69,7 @@ export function modelosSalario(db, base) {
 
 // Pagamento de fatura de cartão: conta como gasto da conta corrente (as compras novas no cartão viram
 // fatura). Outras transferências (aplicação, PIX entre contas próprias) não.
-const PADRAO_FATURA = /\b(FATURA|PAGTO FATURA)\b|\bITAU (VISA|MASTER|MC)\b/;
+export const PADRAO_FATURA = /\b(FATURA|PAGTO FATURA)\b|\bITAU (VISA|MASTER|MC)\b/;
 const fimDoMes = (mes) => `${mes}-${String(diasNoMes(mes)).padStart(2, '0')}`;
 
 /** Saída da conta corrente que conta como gasto do mês: tudo, menos transferência que não é fatura. */
