@@ -101,12 +101,12 @@ export function parcelaJaCriada(db, contaId) {
  * Ao classificar uma parcela à mão, as outras parcelas da mesma compra (anteriores e próximas, criadas pelo
  * app ou importadas) recebem a mesma classificação. Só não muda a que você classificou à mão.
  */
-export function propagarClassificacao(db, l) {
+export function propagarClassificacao(db, l, { manterMotivo = false } = {}) {
   let n = 0;
   for (const x of db.lancamentos) {
     if (x.id === l.id || x.classificado_por === 'manual' || !mesmaCompra(x, l)) continue;
     Object.assign(x, {
-      categoria_id: l.categoria_id, pessoa_id: l.pessoa_id, motivo: l.motivo,
+      categoria_id: l.categoria_id, pessoa_id: l.pessoa_id, motivo: l.motivo || (manterMotivo ? x.motivo : null) || null,
       classificado_por: l.categoria_id || l.pessoa_id ? 'regra' : null,
     });
     n++;

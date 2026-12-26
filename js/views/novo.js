@@ -2,6 +2,7 @@
 import { api, cadastros } from '../api.js';
 import { atualizarBadge } from '../app.js';
 import { h, hojeIso, lerValor, toast } from '../ui.js';
+import { campoMotivo } from './motivo.js';
 import { selectCategoria, seletorPessoa } from './editor.js';
 
 export async function viewNovo(main) {
@@ -65,7 +66,7 @@ export async function viewNovo(main) {
   h('label', { class: 'campo' }, 'Descrição', descricao),
   catWrap,
   h('label', { class: 'campo' }, 'Pessoa', pessoaSel),
-  h('label', { class: 'campo' }, 'Motivo', motivo),
+  campoMotivo('Motivo', motivo, () => ({ descricao: descricao.value, tipo })),
   h('label', { class: 'campo' }, 'Conta / cartão', conta),
   msg,
   h('button', { class: 'btn primario bloco', type: 'submit' }, 'Salvar lançamento'));

@@ -1,5 +1,6 @@
 // Edição/classificação de um lançamento + "Aplicar aos outros meses" (prévia e desfazer).
 import { api, cadastros } from '../api.js';
+import { campoMotivo } from './motivo.js';
 import { abrirSheet, confirmar, dataBr, fecharSheet, h, lerValor, moeda, toast, textoCompraFatura } from '../ui.js';
 
 const origemTexto = (o) => (o === 'manual' ? 'manual' : o === 'parcela' ? 'parcela criada pelo app' : `importado (${o.toUpperCase()})`);
@@ -33,11 +34,11 @@ export async function abrirEditor(l, aoMudar) {
   const manual = l.origem === 'manual';
   let tipo = l.tipo;
 
-  // pendente que se repete: já vem preenchido com o que você usou antes (confira e salve)
+  // pendente que se repete: categoria e pessoa já vêm preenchidas (confira e salve); o motivo, nunca
   const sug = l.pendente && l.sugestao ? l.sugestao : null;
   const catSel = selectCategoria(categorias, tipo, sug ? sug.categoria_id : l.categoria_id);
   const pessoaSel = seletorPessoa(pessoas, sug ? sug.pessoa_id : l.pessoa_id);
-  const motivo = h('input', { type: 'text', value: (sug ? sug.motivo : l.motivo) || '', maxlength: 300, placeholder: 'Ex.: presente de aniversário' });
+  const motivo = h('input', { type: 'text', value: l.motivo || '', maxlength: 300, placeholder: 'Ex.: presente de aniversário' });
   const msg = h('p', { class: 'erro', role: 'alert' });
 
   const camposManual = {};
@@ -89,7 +90,7 @@ export async function abrirEditor(l, aoMudar) {
   sug ? caixaSugestao(sug) : null,
   h('label', { class: 'campo' }, 'Categoria', catSel),
   h('label', { class: 'campo' }, 'Pessoa', pessoaSel),
-  h('label', { class: 'campo' }, 'Motivo (opcional)', motivo),
+  campoMotivo('Motivo (opcional)', motivo, () => ({ descricao: manual ? camposManual.descricao.value : l.descricao, tipo })),
   msg,
   h('button', { class: 'btn primario bloco', type: 'submit' }, sug ? 'Confirmar e salvar' : 'Salvar'),
   h('p', { class: 'sec pequeno' }, 'Ao salvar, esta classificação vira regra para o mesmo destino: próximas importações já vêm classificadas.'),
@@ -114,8 +115,7 @@ export function caixaSugestao(sug) {
   const valor = sug.de_valor != null ? ` (${moeda(sug.de_valor)})` : '';
   return h('div', { class: 'sugestao-box' },
     h('strong', {}, '✨ Preenchido pelo histórico — confira'),
-    h('div', { class: 'pequeno' }, `Igual a “${sug.de_descricao}” de ${dataBr(sug.de_data)}${valor}`,
-      sug.vezes > 1 ? `, classificado assim ${sug.vezes} vezes` : '', ` · ${sug.como}.`),
+    h('div', { class: 'pequeno' }, `${sug.porcentagem}% igual a “${sug.de_descricao}” de ${dataBr(sug.de_data)}${valor}.`),
     h('div', { class: 'pequeno sec' }, 'Nada foi gravado ainda: mude o que quiser e toque em “Confirmar e salvar”.'));
 }
 

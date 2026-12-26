@@ -335,3 +335,11 @@ button.kpi { text-align: left; cursor: pointer; }
 .sugestao-box { border: 1px solid var(--acento); border-radius: 12px; padding: 10px 12px; margin: 8px 0; background: var(--pendente-bg); }
 .sugestao-box strong { display: block; margin-bottom: 2px; }
 .chip.sugerido { background: var(--acento); color: var(--acento-texto); font-weight: 600; }
+
+/* Motivos já usados (abaixo do campo Motivo, no fluxo: empurra o Salvar em vez de cobrir) */
+.motivos { border: 1px solid var(--borda); border-radius: 12px; margin: -4px 0 12px; overflow: hidden; }
+.motivos button {
+  display: block; width: 100%; min-height: 42px; padding: 8px 12px; border: 0; background: var(--surface-1);
+  text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
+}
+.motivos button + button { border-top: 1px solid var(--borda); }

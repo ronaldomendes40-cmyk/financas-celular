@@ -10,7 +10,7 @@ import { propagarClassificacao, somaMesesData } from './parcelas.js';
 import { detalhe, intervaloMes, resumo } from './painel.js';
 import { ehSalario, previsao, previstosRealizados } from './previsao.js';
 import * as regras from './regras.js';
-import { indiceHistorico, sugerir, sugestaoOut } from './sugestoes.js';
+import { indiceHistorico, motivosUsados, sugerir, sugestaoOut } from './sugestoes.js';
 import { Cofre, CONFIG, ErroCofre } from './cofre.js';
 import { agoraIso, ErroImportacao, normalizar, semH } from './util.js';
 
@@ -176,13 +176,15 @@ export function criarServidor(cofre, { getDocument, ocr = null } = {}) {
       const l = obter(db, 'lancamentos', id);
       const sug = l && sugerir(db, l, indice);
       if (!sug) continue;
-      Object.assign(l, { categoria_id: sug.categoria_id, pessoa_id: sug.pessoa_id, motivo: sug.motivo, classificado_por: 'manual' });
-      regras.salvarRegraDe(db, l);
-      parcelas += propagarClassificacao(db, l);
+      Object.assign(l, { categoria_id: sug.categoria_id, pessoa_id: sug.pessoa_id, classificado_por: 'manual' });
+      regras.salvarRegraDe(db, l, { manterMotivo: true });
+      parcelas += propagarClassificacao(db, l, { manterMotivo: true });
       confirmados++;
     }
     return { confirmados, parcelas };
   });
+  // Campo Motivo: motivos já usados que contêm o texto digitado (só sugestão)
+  rota('GET', '/api/motivos', ({ db, params }) => motivosUsados(db, params.texto || '', { descricao: params.descricao || '', tipo: params.tipo || null }));
   rota('GET', '/api/lancamentos/pendentes/total', ({ db }) => ({ total: db.lancamentos.filter((l) => estaPendente(db, l)).length }));
   rota('POST', '/api/lancamentos', ({ db, json }) => {
     const desc = mascarar(texto(json.descricao, 'Descrição'));
@@ -209,13 +211,15 @@ export function criarServidor(cofre, { getDocument, ocr = null } = {}) {
     if (conteudo.includes('descricao')) l.descricao = mascarar(texto(json.descricao, 'Descrição'));
     if (conteudo.length) l.destino = destinoLancamento(l.descricao, l.data, l.tipo_transacao);
     let regra = null, parcelas = 0;
+    const eraPendente = estaPendente(db, l);
     if (['categoria_id', 'pessoa_id', 'motivo'].some((k) => k in json)) {
       if ('categoria_id' in json) l.categoria_id = refId(db, 'categorias', json.categoria_id, 'Categoria');
       if ('pessoa_id' in json) l.pessoa_id = refId(db, 'pessoas', json.pessoa_id, 'Pessoa');
       if ('motivo' in json) l.motivo = mascarar(texto(json.motivo, 'Motivo', { opcional: true }));
       l.classificado_por = l.categoria_id || l.pessoa_id ? 'manual' : null;
-      regra = regras.salvarRegraDe(db, l);
-      parcelas = propagarClassificacao(db, l);
+      // pendente salvo sem motivo não apaga motivos que já existiam; num já classificado, apagar é escolha sua
+      regra = regras.salvarRegraDe(db, l, { manterMotivo: eraPendente });
+      parcelas = propagarClassificacao(db, l, { manterMotivo: eraPendente });
     }
     return {
       lancamento: lancamentoOut(db, l), regra_id: regra ? regra.id : null, parcelas,

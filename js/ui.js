@@ -29,6 +29,9 @@ export function s(tag, attrs = {}, ...filhos) {
   return el;
 }
 
+/** Junta detalhes com " · ", pulando os vazios. */
+export const juntar = (...partes) => partes.filter(Boolean).join(' · ');
+
 const BRL = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 export const moeda = (centavos) => BRL.format((centavos || 0) / 100);
 export function moedaCurta(centavos) {

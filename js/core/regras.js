@@ -11,11 +11,12 @@ export function buscarRegra(db, destino, tipo) {
   return db.regras.find((r) => r.destino === destino && r.tipo === tipo) || null;
 }
 
-export function salvarRegraDe(db, l) {
+/** manterMotivo: confirmar um pendente sem motivo não apaga o motivo que a regra já tinha. */
+export function salvarRegraDe(db, l, { manterMotivo = false } = {}) {
   if (!l.destino || !l.categoria_id) return null;
   let r = buscarRegra(db, l.destino, l.tipo);
   if (!r) r = inserir(db, 'regras', { destino: l.destino, tipo: l.tipo });
-  Object.assign(r, { categoria_id: l.categoria_id, pessoa_id: l.pessoa_id || null, motivo: l.motivo || null, atualizado_em: agoraIso() });
+  Object.assign(r, { categoria_id: l.categoria_id, pessoa_id: l.pessoa_id || null, motivo: l.motivo || (manterMotivo ? r.motivo : null) || null, atualizado_em: agoraIso() });
   return r;
 }
 

@@ -1,7 +1,8 @@
 // Lista de lançamentos do mês, com filtro de pendentes e busca.
 import { api } from '../api.js';
 import { atualizarBadge } from '../app.js';
-import { abrirSheet, carregando, dataBr, dataExtenso, erroBox, fecharSheet, h, mesAtual, moeda, seletorMes, textoCompraFatura, toast } from '../ui.js';
+import { SEMELHANCA_MINIMA } from '../core/sugestoes.js';
+import { abrirSheet, carregando, dataBr, dataExtenso, erroBox, fecharSheet, h, juntar, mesAtual, moeda, seletorMes, textoCompraFatura, toast } from '../ui.js';
 import { abrirEditor } from './editor.js';
 
 const estado = { mes: mesAtual(), pendentes: false, busca: '', todosMeses: false };
@@ -56,7 +57,7 @@ function renderLista(itens, recarregar) {
   if (comSugestao.length) {
     frag.append(h('div', { class: 'card sugestao-box' },
       h('strong', {}, `✨ ${comSugestao.length} pendente(s) já têm sugestão pelo que você classificou antes`),
-      h('p', { class: 'pequeno sec' }, 'Mesma descrição (o valor pode variar). Confira a lista e confirme de uma vez, ou toque em cada um.'),
+      h('p', { class: 'pequeno sec' }, `Descrição pelo menos ${Math.round(SEMELHANCA_MINIMA * 100)}% igual (o valor pode variar). Confira a lista e confirme de uma vez, ou toque em cada um.`),
       h('button', { class: 'btn primario bloco', type: 'button', onclick: () => revisarSugestoes(comSugestao, recarregar) },
         'Revisar e confirmar')));
   }
@@ -70,15 +71,15 @@ function renderLista(itens, recarregar) {
     }
     const sug = l.pendente && l.sugestao;
     const chips = sug
-      ? [h('span', { class: 'chip sugerido' }, 'Sugerido'), h('span', { class: 'sec' }, [sug.categoria, sug.pessoa].filter(Boolean).join(' · '))]
+      ? [h('span', { class: 'chip sugerido' }, 'Sugerido')]
       : l.pendente
       ? [h('span', { class: 'chip pendente' }, 'Pendente'), l.categoria ? h('span', { class: 'chip' }, l.categoria) : null]
       : [l.categoria && h('span', { class: 'chip' }, l.categoria), l.pessoa && h('span', { class: 'chip' }, l.pessoa)];
+    const detalhes = juntar(sug && sug.categoria, sug && sug.pessoa, l.tipo_transacao, l.origem === 'parcela' && 'parcela criada pelo app');
     ul.append(h('li', {}, h('button', { class: 'item', type: 'button', onclick: () => abrirEditor(l, recarregar) },
       h('div', { class: 'cresce' },
         h('div', { class: 'desc' }, l.descricao),
-        h('div', { class: 'pequeno' }, ...chips, l.tipo_transacao ? h('span', { class: 'sec' }, l.tipo_transacao) : null,
-          l.origem === 'parcela' ? h('span', { class: 'sec' }, 'parcela criada pelo app') : null),
+        h('div', { class: 'pequeno' }, ...chips, detalhes ? h('span', { class: 'sec' }, detalhes) : null),
         textoCompraFatura(l) ? h('div', { class: 'pequeno sec' }, textoCompraFatura(l)) : null),
       h('span', { class: `num ${l.tipo === 'entrada' ? 'entrada-tx' : ''}` },
         `${l.tipo === 'entrada' ? '+' : '−'} ${moeda(l.valor_centavos)}`))));
@@ -110,8 +111,8 @@ function revisarSugestoes(itens, recarregar) {
     h('div', { class: 'cresce' },
       h('div', { class: 'linha entre' }, h('span', {}, `${dataBr(l.data)} · ${l.descricao}`),
         h('span', { class: 'num' }, `${l.tipo === 'entrada' ? '+' : '−'} ${moeda(l.valor_centavos)}`)),
-      h('div', { class: 'pequeno' }, h('strong', {}, [l.sugestao.categoria, l.sugestao.pessoa, l.sugestao.motivo].filter(Boolean).join(' · '))),
-      h('div', { class: 'pequeno sec' }, `como em ${dataBr(l.sugestao.de_data)} (${moeda(l.sugestao.de_valor)})`)))));
+      h('div', { class: 'pequeno' }, h('strong', {}, juntar(l.sugestao.categoria, l.sugestao.pessoa))),
+      h('div', { class: 'pequeno sec' }, `${l.sugestao.porcentagem}% igual a “${l.sugestao.de_descricao}” de ${dataBr(l.sugestao.de_data)} (${moeda(l.sugestao.de_valor)})`)))));
   abrirSheet('Confirmar sugestões', h('div', {},
     h('p', { class: 'sec' }, 'Desmarque o que estiver errado (fica pendente para você classificar à mão).'),
     lista, h('div', { class: 'card' }, btn,
