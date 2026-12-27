@@ -3,6 +3,7 @@ import { h } from '../ui.js';
 
 const TELAS = [
   ['#/importar', '⇪', 'Importar extrato', 'Extrato da conta e faturas dos cartões'],
+  ['#/repetem', '↻', 'Contas que se repetem', 'Contas fixas e salários usados na previsão'],
   ['#/previsao', '◷', 'Previsão', 'Como o saldo deve terminar os próximos meses'],
   ['#/faturas', '▭', 'Faturas dos cartões', 'Compras de cada fatura e parcelas futuras'],
   ['#/cadastros', '⚙', 'Cadastros', 'Pessoas, categorias, contas, regras, backup e PIN'],

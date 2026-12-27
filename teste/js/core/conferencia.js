@@ -11,6 +11,7 @@ export const NOMES_TABELAS = {
   lancamentos: 'Lançamentos', previstos: 'Previstos', saldos: 'Saldos informados', pessoas: 'Pessoas',
   categorias: 'Categorias e subcategorias', contas: 'Contas e cartões', regras: 'Regras', lotes: 'Aplicações de regras',
   importacoes: 'Importações', modelos_importacao: 'Modelos de importação',
+  recorrencias: 'Contas que se repetem',
 };
 /** Todas as tabelas do banco, inclusive as que esta versão do app ainda não conhece. */
 const tabelasDe = (...dbs) => [...new Set([...Object.keys(NOMES_TABELAS), ...dbs.flatMap((db) => Object.keys(db).filter((k) => Array.isArray(db[k])))])];

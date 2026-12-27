@@ -171,7 +171,13 @@ const distanciaDias = (a, b) => Math.abs(dataUTC(a) - dataUTC(b)) / 86400000;
 export function previstosRealizados(db) {
   const out = new Map();
   const usados = new Set();
-  const manuais = db.previstos.filter((p) => p.origem === 'manual').sort((a, b) => a.data.localeCompare(b.data) || a.id - b.id);
+  // vínculo marcado pela pessoa ("já aconteceu") vale mais que a semelhança; lançamento excluído desfaz o vínculo
+  for (const p of db.previstos) {
+    const l = p.lancamento_id ? obter(db, 'lancamentos', p.lancamento_id) : null;
+    if (l) { out.set(p.id, l); usados.add(l.id); }
+  }
+  for (const r of db.recorrencias || []) for (const e of Object.values(r.excecoes || {})) if (e.lancamento_id) usados.add(e.lancamento_id);
+  const manuais = db.previstos.filter((p) => p.origem === 'manual' && !out.has(p.id)).sort((a, b) => a.data.localeCompare(b.data) || a.id - b.id);
   for (const p of manuais) {
     const pal = palavras(p.descricao);
     if (!pal.size) continue;

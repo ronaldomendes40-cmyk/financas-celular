@@ -366,7 +366,7 @@ body.larga main { max-width: 1400px; }
 .lt-anos button { flex: 0 0 auto; }
 /* no celular cabem meses INTEIROS (3, ou 2 em tela estreita): valor cortado na borda parece outro valor */
 .lt-quadro { --nome: 114px; --meses: 3; --col: calc((100vw - 34px - var(--nome)) / var(--meses));
-  scroll-snap-type: x mandatory; scroll-padding-left: var(--nome); overflow: auto; max-height: calc(100dvh - 250px); min-height: 280px; background: var(--surface-1);
+  scroll-snap-type: x mandatory; scroll-padding-left: var(--nome); overflow: auto; max-height: calc(100dvh - 304px); min-height: 280px; background: var(--surface-1);
   border: 1px solid var(--borda); border-radius: var(--raio); overscroll-behavior: contain; }
 .lt { border-collapse: separate; border-spacing: 0; font-size: .85rem; min-width: 100%; }
 .lt th, .lt td { border-bottom: 1px solid var(--borda); padding: 0; text-align: right; }
@@ -408,3 +408,12 @@ details.card summary { cursor: pointer; font-weight: 600; min-height: 28px; }
 }
 @media (max-width: 389px) { .lt-quadro { --meses: 2; } }
 @media (min-width: 560px) { .lt-quadro { --nome: 230px; --col: 118px; } }
+
+/* previsto: fundo mais claro; estimado: itálico e "≈" (não depende só da cor) */
+.lt-periodo { margin-bottom: 8px; }
+.lt-periodo .campo-input { margin-top: 0; min-height: 44px; padding: 8px 10px; }
+.lt td.lt-futuro { background: color-mix(in srgb, var(--acento) 6%, var(--surface-1)); }
+.lt thead th.lt-futuro { background: color-mix(in srgb, var(--acento) 14%, var(--surface-1)); }
+.lt-est { font-style: italic; }
+.lt-cerca { font-style: normal; color: var(--text-secondary); margin-right: 1px; }
+.botoes-pilha { display: grid; gap: 8px; margin-top: 12px; }

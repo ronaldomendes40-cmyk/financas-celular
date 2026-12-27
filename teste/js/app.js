@@ -12,6 +12,7 @@ import { viewPrevisao } from './views/previsao.js';
 import { viewFaturas } from './views/faturas.js';
 import { viewLinhaDoTempo } from './views/linhadotempo.js';
 import { viewMais } from './views/mais.js';
+import { viewRepetem } from './views/planejamento.js';
 import { viewConferencia } from './views/conferencia.js';
 
 const ROTAS = {
@@ -19,6 +20,7 @@ const ROTAS = {
   '/lancamentos': ['Lançamentos', viewLancamentos],
   '/linha-do-tempo': ['Linha do Tempo', viewLinhaDoTempo],
   '/mais': ['Mais', viewMais],
+  '/repetem': ['Contas que se repetem', viewRepetem],
   '/novo': ['Novo lançamento', viewNovo],
   '/importar': ['Importar extrato', viewImportar],
   '/cadastros': ['Cadastros', viewCadastros],
@@ -28,7 +30,7 @@ const ROTAS = {
 };
 
 // Telas que ficam dentro de "Mais": o botão do rodapé continua marcado nelas.
-const DENTRO_DE_MAIS = ['/importar', '/cadastros', '/previsao', '/faturas', '/conferencia'];
+const DENTRO_DE_MAIS = ['/importar', '/cadastros', '/previsao', '/faturas', '/conferencia', '/repetem'];
 
 const main = document.getElementById('conteudo');
 let inatividadeMin = 10;

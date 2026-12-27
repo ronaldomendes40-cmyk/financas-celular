@@ -5,12 +5,14 @@ import { destino, destinoLancamento } from './destino.js';
 import { comparar, retrato } from './conferencia.js';
 import { exportarCsv } from './exportar.js';
 import { faturas } from './faturas.js';
+import { MAX_MESES_FUTUROS } from './futuro.js';
 import { importar } from './importar.js';
 import { BASES, composicao, linhaDoTempo } from './linhadotempo.js';
 import { mascarar } from './masking.js';
 import { propagarClassificacao, somaMesesData } from './parcelas.js';
 import { detalhe, intervaloMes, resumo } from './painel.js';
-import { ehSalario, previsao, previstosRealizados } from './previsao.js';
+import { ehSalario, PADRAO_FATURA, previsao, previstosRealizados } from './previsao.js';
+import { encerrar, mudarExcecao, mudarSeguintes, ocorrencia, realizados, sugestoesDeRecorrencia } from './recorrencias.js';
 import * as regras from './regras.js';
 import { indiceHistorico, motivosUsados, sugerir, sugestaoOut } from './sugestoes.js';
 import { Cofre, CONFIG, ErroCofre } from './cofre.js';
@@ -303,7 +305,7 @@ export function criarServidor(cofre, { getDocument, ocr = null } = {}) {
       categoria_id: x.categoria_id ?? null, categoria: nomeCategoria(db, x.categoria_id),
       pessoa_id: x.pessoa_id ?? null, pessoa: (obter(db, 'pessoas', x.pessoa_id) || {}).nome || null,
       motivo: x.motivo ?? null, serie: x.serie ?? null,
-      realizado: !!real, realizado_em: real ? real.data : null,
+      realizado: !!real, realizado_em: real ? real.data : null, vinculado: !!(real && x.lancamento_id === real.id),
     };
   };
   const dadosPrevisto = (db, json, x = {}) => {
@@ -321,15 +323,129 @@ export function criarServidor(cofre, { getDocument, ocr = null } = {}) {
   };
   const umPrevisto = (db, x) => previstoOut(db, x, hojeLocal(), previstosRealizados(db));
   rota('GET', '/api/previsao', ({ db }) => previsao(db, hojeLocal()));
+  // ---- contas que se repetem (Etapa 4B; ver recorrencias.js) ----
+  const mesValido = (m) => { intervaloMes(m); return m; };
+  const recorrenciaOut = (db, r) => ({
+    ...r, categoria: nomeCategoria(db, r.categoria_id), pessoa: (obter(db, 'pessoas', r.pessoa_id) || {}).nome || null,
+    conta: (obter(db, 'contas', r.conta_id) || {}).apelido || null, encerrada: !!r.fim && r.fim < hojeLocal().slice(0, 7),
+  });
+  const dadosRecorrencia = (db, json, r = {}) => {
+    const substitui = !!(json.substitui_media ?? r.substitui_media);
+    const de = (k) => (k in json ? json[k] : r[k]);
+    const valor = de('valor_centavos');
+    const dia = de('dia');
+    if (!Number.isInteger(dia) || dia < 1 || dia > 31) throw erro(422, 'Dia: use um número de 1 a 31.');
+    const motivo = texto(de('motivo'), 'Motivo', { opcional: true });
+    const x = {
+      descricao: mascarar(texto(de('descricao'), 'Descrição')), tipo: umDe(de('tipo'), ['entrada', 'saida'], 'Tipo'),
+      // no lugar da média pode ser zero ("não quero estimar este gasto")
+      valor_centavos: substitui && valor === 0 ? 0 : inteiroPositivo(valor, 'Valor'), dia,
+      conta_id: refId(db, 'contas', de('conta_id'), 'Conta'), categoria_id: refId(db, 'categorias', de('categoria_id'), 'Categoria'),
+      pessoa_id: refId(db, 'pessoas', de('pessoa_id'), 'Pessoa'), motivo: motivo ? mascarar(motivo) : null, substitui_media: substitui,
+    };
+    if (substitui && (x.tipo !== 'saida' || !x.categoria_id)) throw erro(422, 'Para usar no lugar da média, escolha a categoria do gasto.');
+    const c = obter(db, 'categorias', x.categoria_id);
+    if ((!c || c.ignorar_dashboard) && PADRAO_FATURA.test(normalizar(x.descricao))) throw erro(422, 'O pagamento da fatura já é calculado pelas compras do cartão. Para informar o valor da fatura, use Previsão › Informar fatura.');
+    return x;
+  };
+  rota('GET', '/api/recorrencias', ({ db }) => db.recorrencias.map((r) => recorrenciaOut(db, r)));
+  rota('GET', '/api/recorrencias/sugestoes', ({ db }) => sugestoesDeRecorrencia(db, hojeLocal()).map((s) => ({
+    ...s, categoria: nomeCategoria(db, s.categoria_id), pessoa: (obter(db, 'pessoas', s.pessoa_id) || {}).nome || null, conta: (obter(db, 'contas', s.conta_id) || {}).apelido || null,
+  })));
+  rota('POST', '/api/recorrencias', ({ db, json }) => {
+    const x = dadosRecorrencia(db, json);
+    const inicio = mesValido(json.inicio || hojeLocal().slice(0, 7));
+    const fim = json.fim ? mesValido(json.fim) : null;
+    if (fim && fim < inicio) throw erro(422, 'O último mês não pode ser antes do primeiro.');
+    if (x.substitui_media && db.recorrencias.some((r) => r.substitui_media && r.categoria_id === x.categoria_id && r.pessoa_id === x.pessoa_id && (!r.fim || r.fim >= inicio) && (!fim || r.inicio <= fim))) {
+      throw erro(409, 'Já existe um valor definido para este gasto. Altere o que já existe em Mais › Contas que se repetem.');
+    }
+    return recorrenciaOut(db, inserir(db, 'recorrencias', { ...x, inicio, fim, excecoes: {}, anterior_id: null, criado_em: agoraIso() }));
+  });
+  // alcance: "mes" (só valor e data daquele mês) ou "seguintes" (dele em diante; o passado fica como era)
+  rota('PATCH', '/api/recorrencias/:id', ({ db, json, p }) => {
+    const r = pegar(db, 'recorrencias', p.id);
+    const mes = mesValido(json.mes);
+    if (umDe(json.alcance, ['mes', 'seguintes'], 'Alcance') === 'mes') {
+      if (!ocorrencia(r, mes)) throw erro(422, 'Esta conta não tem ocorrência nesse mês.');
+      const data = json.data ? dataIso(json.data) : null;
+      if (data && data.slice(0, 7) !== mes) throw erro(422, 'Para mudar só este mês, a data precisa ser do mesmo mês.');
+      mudarExcecao(r, mes, { valor_centavos: json.valor_centavos === undefined ? undefined : r.substitui_media && json.valor_centavos === 0 ? 0 : inteiroPositivo(json.valor_centavos, 'Valor'), data });
+      return recorrenciaOut(db, r);
+    }
+    const x = dadosRecorrencia(db, json, r);
+    if ('fim' in json) { x.fim = json.fim ? mesValido(json.fim) : null; if (x.fim && x.fim < mes) throw erro(422, 'O último mês não pode ser antes deste.'); }
+    if (mes < r.inicio || (r.fim && mes > r.fim)) throw erro(422, 'Esta conta não vale nesse mês.');
+    return recorrenciaOut(db, mudarSeguintes(db, r, mes, x));
+  });
+  rota('POST', '/api/recorrencias/:id/pular', ({ db, json, p }) => {
+    const r = pegar(db, 'recorrencias', p.id);
+    mudarExcecao(r, mesValido(json.mes), { pular: json.pular !== false });
+    return recorrenciaOut(db, r);
+  });
+  rota('POST', '/api/recorrencias/:id/encerrar', ({ db, json, p }) => { encerrar(db, pegar(db, 'recorrencias', p.id), mesValido(json.mes)); return { ok: true }; });
+
+  // "Já aconteceu": liga o previsto a um lançamento que existe ou cria um (só para o que não vem no extrato)
+  const ligado = (db, id) => db.previstos.some((x) => x.lancamento_id === id)
+    || db.recorrencias.some((r) => Object.values(r.excecoes || {}).some((e) => e.lancamento_id === id));
+  const lancamentoDoPrevisto = (db, x, json) => {
+    if (json.lancamento_id === null) return null; // desfaz o vínculo
+    if (json.lancamento_id) {
+      const l = pegar(db, 'lancamentos', json.lancamento_id);
+      if (l.tipo !== x.tipo) throw erro(422, 'Entrada não pode ser ligada a saída.');
+      if (l.data > hojeLocal()) throw erro(422, 'Esse lançamento ainda não aconteceu.');
+      if (ligado(db, l.id)) throw erro(409, 'Esse lançamento já está ligado a outro previsto.');
+      return l.id;
+    }
+    const data = dataIso(json.data || x.data);
+    if (data > hojeLocal()) throw erro(422, 'A data não pode ser no futuro.');
+    return inserir(db, 'lancamentos', {
+      data, valor_centavos: inteiroPositivo(json.valor_centavos ?? x.valor_centavos, 'Valor'), tipo: x.tipo, descricao: x.descricao, tipo_transacao: null,
+      destino: destinoLancamento(x.descricao, data, null), categoria_id: x.categoria_id ?? null, pessoa_id: x.pessoa_id ?? null, motivo: x.motivo ?? null,
+      conta_id: x.conta_id ?? null, origem: 'manual', fitid: null, chave_dedup: null, importacao_id: null,
+      classificado_por: x.categoria_id || x.pessoa_id ? 'manual' : null, criado_em: agoraIso(),
+    }).id;
+  };
+  rota('POST', '/api/previstos/:id/realizar', ({ db, json, p }) => {
+    const x = pegar(db, 'previstos', p.id);
+    const id = lancamentoDoPrevisto(db, x, json);
+    if (id) x.lancamento_id = id; else delete x.lancamento_id;
+    return { ok: true, lancamento_id: id };
+  });
+  rota('POST', '/api/recorrencias/:id/realizar', ({ db, json, p }) => {
+    const r = pegar(db, 'recorrencias', p.id);
+    const x = ocorrencia(r, mesValido(json.mes));
+    if (!x || r.substitui_media) throw erro(422, 'Esta conta não tem ocorrência nesse mês.');
+    const id = lancamentoDoPrevisto(db, x, json);
+    mudarExcecao(r, json.mes, { lancamento_id: id });
+    return { ok: true, lancamento_id: id };
+  });
+  // Lançamentos que podem ser o previsto: mesmo sentido, até 45 dias, ainda livres; os de valor mais parecido primeiro
+  rota('GET', '/api/previstos/candidatos', ({ db, params }) => {
+    const data = dataIso(params.data), valor = Number(params.valor) || 0;
+    const { usados } = realizados(db, hojeLocal().slice(0, 7));
+    return db.lancamentos.filter((l) => l.tipo === params.tipo && l.data <= hojeLocal() && !usados.has(l.id) && Math.abs(Date.parse(l.data) - Date.parse(data)) <= 45 * 864e5)
+      .sort((a, b) => Math.abs(a.valor_centavos - valor) - Math.abs(b.valor_centavos - valor) || b.data.localeCompare(a.data)).slice(0, 12).map((l) => lancamentoOut(db, l));
+  });
+
   // ---- linha do tempo (só leitura; ver linhadotempo.js) ----
-  rota('GET', '/api/linhadotempo', ({ db, params }) => linhaDoTempo(db, hojeLocal(), umDe(params.base || 'compra', BASES, 'Base')));
+  const ateOnde = (ate) => {
+    const max = somaMesesData(`${hojeLocal().slice(0, 7)}-01`, MAX_MESES_FUTUROS).slice(0, 7);
+    return mesValido(ate) > max ? max : ate;
+  };
+  rota('GET', '/api/linhadotempo', ({ db, params }) => linhaDoTempo(db, hojeLocal(), umDe(params.base || 'compra', BASES, 'Base'), params.ate ? ateOnde(params.ate) : null));
   rota('GET', '/api/linhadotempo/detalhe', ({ db, params }) => {
-    intervaloMes(params.mes);
+    ateOnde((params.mes || '').replace(/\+$/, '')); // "AAAA-MM+" = o que falta do mês de hoje
     const r = composicao(db, hojeLocal(), umDe(params.base || 'compra', BASES, 'Base'), params.mes, texto(params.chave, 'Linha', { max: 80 }));
     const indice = r.lancamentos.some((l) => estaPendente(db, l)) ? indiceHistorico(db) : null;
     return {
       ...r, lancamentos: r.lancamentos.map((l) => ({
         ...lancamentoOut(db, l), sugestao: indice && estaPendente(db, l) ? sugestaoOut(db, sugerir(db, l, indice)) : null,
+      })),
+      previsoes: r.previsoes.map(({ l, estado, fonte, data, fatura, ref, porque }) => ({
+        estado, fonte, data, fatura, ref, porque, descricao: l.descricao, valor_centavos: l.valor_centavos, tipo: l.tipo, origem: l.origem,
+        conta_id: l.conta_id ?? null, conta: (obter(db, 'contas', l.conta_id) || {}).apelido || null, categoria_id: l.categoria_id ?? null, categoria: nomeCategoria(db, l.categoria_id),
+        pessoa_id: l.pessoa_id ?? null, pessoa: (obter(db, 'pessoas', l.pessoa_id) || {}).nome || null, motivo: l.motivo ?? null, serie: l.serie ?? null,
       })),
     };
   });

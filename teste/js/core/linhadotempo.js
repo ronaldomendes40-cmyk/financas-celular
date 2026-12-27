@@ -1,4 +1,5 @@
-// Linha do Tempo Financeira (Etapa 4A, 26/12/2026): os meses que JÁ ACONTECERAM, lado a lado. SÓ LÊ o banco.
+// Linha do Tempo Financeira: os meses que já aconteceram (Etapa 4A) e os que vêm (4B, ver futuro.js), lado a lado.
+// SÓ LÊ o banco. O mês de hoje tem duas colunas: o realizado até hoje e o que ainda falta ("AAAA-MM+").
 //
 // Cada mês fecha a conta: saldo inicial + entradas − saídas + fora do resultado = saldo final (o do banco).
 // "Fora do resultado" é o que mexe no saldo sem ser renda ou gasto da família: Volkswagen, transferências próprias,
@@ -11,6 +12,7 @@
 // Toda linha da tabela e todo detalhe saem da MESMA lista de itens (`classificar`): não há como divergirem.
 import { ehEmpresa, obter } from './dados.js';
 import { faturaDe } from './faturas.js';
+import { itensFuturos } from './futuro.js';
 import { PADRAO_FATURA, somaMeses } from './previsao.js';
 import { normalizar } from './util.js';
 
@@ -18,6 +20,19 @@ export const BASES = ['compra', 'fatura'];
 const fimDoMes = (mes) => `${mes}-${String(new Date(Date.UTC(+mes.slice(0, 4), +mes.slice(5, 7), 0)).getUTCDate()).padStart(2, '0')}`;
 const sinal = (l) => (l.tipo === 'entrada' ? l.valor_centavos : -l.valor_centavos);
 const total = (itens, f = sinal) => itens.reduce((a, l) => a + f(l), 0);
+
+/** Em que linha da tabela entra um lançamento ou previsto. */
+function caminhoDe(db, l) {
+  const c = obter(db, 'categorias', l.categoria_id);
+  if (c && c.ignorar_dashboard) {
+    const fatura = l.tipo === 'saida' && PADRAO_FATURA.test(normalizar(`${l.tipo_transacao || ''} ${l.descricao}`));
+    return ['fora', fatura ? 'cartao' : 'transf'];
+  }
+  if (ehEmpresa(db, l)) return ['fora', 'vw', l.tipo];
+  const raiz = c && (obter(db, 'categorias', c.parent_id) || c);
+  const categoria = [`c${raiz ? raiz.id : 0}`, `s${c && c.parent_id ? c.id : 0}`];
+  return l.tipo === 'entrada' ? ['entradas', ...categoria] : ['saidas', `p${l.pessoa_id || 0}`, ...categoria];
+}
 
 /** Itens que já aconteceram: {l, mes, caminho, cartao}. O caminho diz em que linha da tabela o lançamento entra. */
 function classificar(db, hoje, base) {
@@ -35,17 +50,7 @@ function classificar(db, hoje, base) {
       if (base === 'fatura') mes = faturaDe(db, l).fatura;
       if (base === 'fatura' ? mes > mesHoje : l.data > hoje) continue;
     } else if (l.data > hoje) continue;
-    let caminho;
-    if (transferencia) {
-      const fatura = l.tipo === 'saida' && PADRAO_FATURA.test(normalizar(`${l.tipo_transacao || ''} ${l.descricao}`));
-      caminho = ['fora', fatura ? 'cartao' : 'transf'];
-    } else if (ehEmpresa(db, l)) caminho = ['fora', 'vw', l.tipo];
-    else {
-      const raiz = c && (cats.get(c.parent_id) || c);
-      const categoria = [`c${raiz ? raiz.id : 0}`, `s${c && c.parent_id ? c.id : 0}`];
-      caminho = l.tipo === 'entrada' ? ['entradas', ...categoria] : ['saidas', `p${l.pessoa_id || 0}`, ...categoria];
-    }
-    out.push({ l, mes, caminho, cartao });
+    out.push({ l, mes, caminho: caminhoDe(db, l), cartao });
   }
   return out;
 }
@@ -106,10 +111,11 @@ function montar(itens, meses, nivel, nomeDe, f) {
   }
   const linhas = [...grupos].map(([k, its]) => {
     const valores = Object.fromEntries(meses.map((m) => [m, 0]));
-    for (const it of its) valores[it.mes] += f(it.l);
+    const estimado = new Set();
+    for (const it of its) { valores[it.mes] += f(it.l); if (it.estado === 'estimado') estimado.add(it.mes); }
     let filhos = montar(its, meses, nivel + 1, nomeDe, f);
     if (filhos.length === 1 && filhos[0].chave.endsWith('/s0')) filhos = []; // categoria sem subcategorias: não repete a linha
-    return { chave: its[0].caminho.slice(0, nivel + 1).join('/'), nome: nomeDe(k), valores: meses.map((m) => valores[m]), filhos };
+    return { chave: its[0].caminho.slice(0, nivel + 1).join('/'), nome: nomeDe(k), valores: meses.map((m) => valores[m]), estimados: meses.map((m) => estimado.has(m)), filhos };
   });
   const ordem = (x) => { const k = x.chave.split('/').at(-1); return k.slice(1) === '0' ? 1 : 0; }; // "Sem ..." por último
   const soma = (x) => x.valores.reduce((a, v) => a + v, 0);
@@ -117,7 +123,7 @@ function montar(itens, meses, nivel, nomeDe, f) {
     || (a.chave.split('/').at(-1)[0] === 'p' ? +a.chave.split('/').at(-1).slice(1) - +b.chave.split('/').at(-1).slice(1) : soma(b) - soma(a)));
 }
 
-function calcular(db, hoje, base) {
+function calcular(db, hoje, base, ate = null) {
   const todos = classificar(db, hoje, base);
   // Começa no 1º mês com lançamento de verdade: as parcelas anteriores que o app criou não puxam a tabela para trás.
   const inicio = todos.reduce((a, it) => (it.l.origem !== 'parcela' && it.mes < a ? it.mes : a), '9');
@@ -150,7 +156,64 @@ function calcular(db, hoje, base) {
       fora: temSaldo ? vw + transf + compras - pago + outros : null, saldo_fim: s.fim,
     };
   });
-  return { itens, meses, colunas, sal, antigas: todos.length - itens.length };
+  const r = { itens, meses, colunas, sal, antigas: todos.length - itens.length };
+  if (ate && meses.length) acrescentarFuturo(db, hoje, base, ate, r);
+  return r;
+}
+
+/**
+ * Colunas do que ainda vai acontecer, encadeadas no saldo de hoje. O banco sente: entradas, saídas, VW e transferências da
+ * conta + o PAGAMENTO da fatura de cada mês, que é a maior entre a informada (pelo banco ou pela pessoa) e a soma das
+ * compras conhecidas e estimadas que caem nela. No mês de hoje, só o que falta pagar.
+ */
+function acrescentarFuturo(db, hoje, base, ate, r) {
+  const mesHoje = hoje.slice(0, 7);
+  const f = itensFuturos(db, hoje, ate);
+  const colunaDe = (it) => {
+    const m = it.cartao && base === 'fatura' ? it.fatura : it.data.slice(0, 7);
+    // já feita, mas de fatura futura: na base da compra ela já está no mês em que aconteceu
+    if (it.cartao && it.fonte === 'lancado' && (base === 'fatura' ? it.fatura <= mesHoje : it.data <= hoje)) return null;
+    return m <= mesHoje ? `${mesHoje}+` : m;
+  };
+  const novos = f.itens.map((it) => ({ ...it, mes: colunaDe(it), caminho: caminhoDe(db, it.l) })).filter((it) => it.mes && it.mes.slice(0, 7) <= ate);
+  const estimadas = new Map(); // compras ainda não lançadas que cada fatura vai cobrar
+  const incerta = new Set();
+  for (const it of f.itens) {
+    if (!it.cartao || it.fonte === 'lancado') continue;
+    estimadas.set(it.fatura, (estimadas.get(it.fatura) || 0) - sinal(it.l));
+    if (it.estado === 'estimado') incerta.add(it.fatura);
+  }
+  const chaves = [`${mesHoje}+`];
+  for (let m = somaMeses(mesHoje, 1); m <= ate; m = somaMeses(m, 1)) chaves.push(m);
+  let saldo = r.colunas.at(-1).saldo_fim;
+  let saldoEstimado = false;
+  const jaPago = r.colunas.at(-1).pago;
+  for (const k of chaves) {
+    const its = novos.filter((it) => it.mes === k);
+    const m = k.slice(0, 7);
+    const v = (...ks) => total(its.filter((it) => ks.every((x, i) => it.caminho[i] === x)).map((it) => it.l));
+    const compras = -total(its.filter((it) => it.cartao).map((it) => it.l)) + 0;
+    const conhecida = Math.max(0, (f.conhecida.get(m) || 0) + (estimadas.get(m) || 0));
+    let pago = Math.max(f.informada.get(m) || 0, conhecida);
+    // paga por inteiro (até 10% de diferença: estorno, arredondamento, detalhe incompleto) não deixa resto
+    if (k.endsWith('+')) pago = jaPago >= pago * 0.9 ? 0 : pago - jaPago;
+    const entradas = v('entradas'), saidas = 0 - v('saidas'), vw = v('fora', 'vw'), transf = v('fora', 'transf');
+    const fora = vw + transf + compras - pago;
+    const est = its.some((it) => it.estado === 'estimado');
+    const comSaldo = saldo !== null;
+    const inicioEstimado = saldoEstimado;
+    saldoEstimado ||= est || incerta.has(m);
+    r.colunas.push({
+      mes: k, futuro: true, saldo_inicio: saldo, entradas, saidas, resultado: entradas - saidas, vw, transf,
+      cartao: comSaldo ? compras - pago : null, compras, pago, fatura_informada: f.informada.get(m) || 0, fatura_conhecida: conhecida,
+      outros: comSaldo ? 0 : null, diferencas: { sem_lancamento: 0, sem_conta: 0, conta_nova: 0 },
+      fora: comSaldo ? fora : null, saldo_fim: comSaldo ? saldo + entradas - saidas + fora : null,
+      estimado: { inicio: inicioEstimado, entradas: its.some((it) => it.estado === 'estimado' && it.caminho[0] === 'entradas'), saidas: its.some((it) => it.estado === 'estimado' && it.caminho[0] === 'saidas'), resultado: est, cartao: est || incerta.has(m), fora: est || incerta.has(m), fim: saldoEstimado },
+    });
+    saldo = r.colunas.at(-1).saldo_fim;
+    r.meses.push(k);
+  }
+  r.itens.push(...novos);
 }
 
 const NOMES_FORA = { vw: 'Volkswagen (reembolsável)', transf: 'Transferências próprias', entrada: 'Recebido da Volkswagen', saida: 'Gasto a serviço' };
@@ -165,13 +228,15 @@ function nomes(db) {
   };
 }
 
-export function linhaDoTempo(db, hoje, base = 'compra') {
-  const { itens, meses, colunas, sal, antigas } = calcular(db, hoje, base);
+export function linhaDoTempo(db, hoje, base = 'compra', ate = null) {
+  const { itens, meses, colunas, sal, antigas } = calcular(db, hoje, base, ate);
   const nomeDe = nomes(db);
   const col = (k) => colunas.map((c) => c[k]);
   const grupo = (k, f) => montar(itens.filter((it) => it.caminho[0] === k), meses, 1, nomeDe, f);
   const dentro = grupo('fora', sinal);
-  const fixa = (chave, nome, k) => ({ chave, nome, valores: col(k), filhos: [] });
+  const fixa = (chave, nome, k) => ({
+    chave, nome, valores: col(k), estimados: colunas.map((c) => !!(c.estimado && c.estimado[chave.split('/').at(-1)])), filhos: [],
+  });
   return {
     base, hoje, colunas,
     linhas: [
@@ -192,9 +257,14 @@ export function linhaDoTempo(db, hoje, base = 'compra') {
 
 /** Lançamentos que formam um valor da tabela (a linha `chave` no mês). */
 export function composicao(db, hoje, base, mes, chave) {
-  const { itens, colunas } = calcular(db, hoje, base);
+  const futuro = mes.endsWith('+') || mes > hoje.slice(0, 7);
+  const { itens, colunas } = calcular(db, hoje, base, futuro ? mes.slice(0, 7) : null);
   const partes = chave.split('/');
-  const lista = itens.filter((it) => it.mes === mes && partes.every((p, i) => it.caminho[i] === p)).map((it) => it.l)
-    .sort((a, b) => b.data.localeCompare(a.data) || b.id - a.id);
-  return { coluna: colunas.find((c) => c.mes === mes) || null, lancamentos: lista };
+  const meus = itens.filter((it) => it.mes === mes && partes.every((p, i) => it.caminho[i] === p));
+  const daTabela = (it) => !it.fonte || it.fonte === 'lancado';
+  return {
+    coluna: colunas.find((c) => c.mes === mes) || null,
+    lancamentos: meus.filter(daTabela).map((it) => it.l).sort((a, b) => b.data.localeCompare(a.data) || b.id - a.id),
+    previsoes: meus.filter((it) => !daTabela(it)).sort((a, b) => a.data.localeCompare(b.data) || b.l.valor_centavos - a.l.valor_centavos),
+  };
 }

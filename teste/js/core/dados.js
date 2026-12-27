@@ -45,9 +45,10 @@ export const PADROES_TRANSFERENCIA = [
   /\bFATURA\b/, /\bPAGAMENTO RECEBIDO\b/, /\bPAGTO FATURA\b/, /\bITAU (VISA|MASTER|MC)\b/, /\bRESGATE\b/, /\bAPLICACAO\b/,
 ];
 
-export const VERSAO_BANCO = 8; // v8: modelos_importacao (só cria a tabela vazia; nada existente muda)
+// v9 (só na versão de teste, Etapa 4B): recorrencias (tabela vazia); previstos podem ganhar `lancamento_id` quando a pessoa vincula.
+export const VERSAO_BANCO = 9; // v8: modelos_importacao (só cria a tabela vazia; nada existente muda)
 // saldos: {conta_id, data, valor_centavos COM sinal, origem}; previstos: lançamentos futuros conhecidos.
-const TABELAS = ['pessoas', 'categorias', 'contas', 'lancamentos', 'regras', 'lotes', 'importacoes', 'saldos', 'previstos', 'modelos_importacao'];
+const TABELAS = ['pessoas', 'categorias', 'contas', 'lancamentos', 'regras', 'lotes', 'importacoes', 'saldos', 'previstos', 'modelos_importacao', 'recorrencias'];
 
 export function novoBanco() {
   const db = { versao: VERSAO_BANCO, seq: {} };

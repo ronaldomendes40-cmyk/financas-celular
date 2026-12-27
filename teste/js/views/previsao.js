@@ -100,6 +100,7 @@ function opcoesPrevisto(it, ctx) {
     it.origem === 'extrato' ? h('p', { class: 'sec pequeno' }, 'Veio do extrato. Ao importar um extrato mais novo, os futuros dele substituem estes.') : null,
     it.realizado ? h('p', { class: 'sec pequeno' }, `Já apareceu no extrato em ${dataBr(it.realizado_em)}, por isso não entra mais na previsão.`) : null,
     h('div', { class: 'botoes' },
+      it.vinculado ? h('button', { class: 'btn', type: 'button', onclick: async () => { fecharSheet(); await tentar(() => api(`/api/previstos/${it.id}/realizar`, { method: 'POST', json: { lancamento_id: null } }), ctx, 'Desfeito. O lançamento continua guardado.'); } }, 'Desfazer “já aconteceu”') : null,
       h('button', { class: 'btn', type: 'button', onclick: () => { fecharSheet(); editarPrevisto(it, ctx); } }, 'Editar'),
       h('button', {
         class: 'btn perigo', type: 'button',
